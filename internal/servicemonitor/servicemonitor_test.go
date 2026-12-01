@@ -17,6 +17,7 @@ package servicemonitor
 import (
 	"testing"
 
+	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -72,7 +73,8 @@ func TestApplySpec_Secure(t *testing.T) {
 
 	require.Len(t, sm.Spec.Endpoints, 1)
 	ep := sm.Spec.Endpoints[0]
-	assert.Equal(t, "https", ep.Scheme)
+	require.NotNil(t, ep.Scheme)
+	assert.Equal(t, monitoringv1.SchemeHTTPS, *ep.Scheme)
 	assert.Equal(t, "https", ep.Port)
 	assert.Equal(t, "/metrics", ep.Path)
 	assert.Equal(t, "/var/run/secrets/kubernetes.io/serviceaccount/token", ep.BearerTokenFile) //nolint:staticcheck
@@ -96,7 +98,8 @@ func TestApplySpec_Insecure(t *testing.T) {
 	creator.applySpec(sm)
 
 	require.Len(t, sm.Spec.Endpoints, 1)
-	assert.Equal(t, "http", sm.Spec.Endpoints[0].Scheme)
+	require.NotNil(t, sm.Spec.Endpoints[0].Scheme)
+	assert.Equal(t, monitoringv1.SchemeHTTP, *sm.Spec.Endpoints[0].Scheme)
 }
 
 func TestDetectNamespace_Default(t *testing.T) {
