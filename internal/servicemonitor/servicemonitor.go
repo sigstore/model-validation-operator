@@ -131,9 +131,9 @@ func (c *Creator) buildServiceMonitor() *monitoringv1.ServiceMonitor {
 }
 
 func (c *Creator) applySpec(sm *monitoringv1.ServiceMonitor) {
-	scheme := "http"
+	scheme := monitoringv1.SchemeHTTP
 	if c.options.Secure {
-		scheme = "https"
+		scheme = monitoringv1.SchemeHTTPS
 	}
 
 	sm.Labels = map[string]string{
@@ -147,7 +147,7 @@ func (c *Creator) applySpec(sm *monitoringv1.ServiceMonitor) {
 			{
 				Path:            c.options.Path,
 				Port:            c.options.PortName,
-				Scheme:          scheme,
+				Scheme:          &scheme,
 				BearerTokenFile: "/var/run/secrets/kubernetes.io/serviceaccount/token", //nolint:staticcheck
 				TLSConfig: &monitoringv1.TLSConfig{
 					SafeTLSConfig: monitoringv1.SafeTLSConfig{
