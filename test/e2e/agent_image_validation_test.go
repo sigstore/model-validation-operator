@@ -18,6 +18,8 @@ package e2e
 
 import (
 	"os/exec"
+	"slices"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive
@@ -29,8 +31,36 @@ import (
 // managerDeploymentName is the kustomize-prefixed name of the manager Deployment.
 const managerDeploymentName = "model-validation-controller-manager"
 
+// managerPodNames returns the names of the current manager pods.
+func managerPodNames() []string {
+	cmd := exec.Command("kubectl", "get", "pods",
+		"-l", "control-plane=controller-manager",
+		"-n", operatorNamespace,
+		"-o", "jsonpath={.items[*].metadata.name}")
+	out, err := utils.Run(cmd)
+	if err != nil {
+		return nil
+	}
+	return strings.Fields(out)
+}
+
+// managerPodLogs returns the recent logs of a specific manager pod.
+func managerPodLogs(pod string) string {
+	cmd := exec.Command("kubectl", "logs", pod,
+		"-n", operatorNamespace, "--tail=20")
+	out, err := utils.Run(cmd)
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
 var _ = Describe("Validation Agent Image Validation", Ordered, Serial, func() {
 	It("should refuse to start with a mutable agent image override", func() {
+		By("recording the manager pods that exist before the change")
+		before := managerPodNames()
+		Expect(before).NotTo(BeEmpty(), "Expected a running manager pod")
+
 		By("setting an invalid (mutable latest) agent image override")
 		setEnv := exec.Command("kubectl", "set", "env",
 			"deployment", managerDeploymentName,
@@ -59,15 +89,21 @@ var _ = Describe("Validation Agent Image Validation", Ordered, Serial, func() {
 			}, 2*time.Minute, 5*time.Second).Should(Succeed())
 		})
 
-		By("waiting for the manager to exit with a validation error")
+		By("waiting for a new manager pod to be rolled out")
+		var newPod string
 		Eventually(func(g Gomega) string {
-			cmd := exec.Command("kubectl", "logs",
-				"-l", "control-plane=controller-manager",
-				"-n", operatorNamespace, "--tail=50")
-			logs, err := utils.Run(cmd)
-			g.Expect(err).NotTo(HaveOccurred())
-			return logs
-		}, 2*time.Minute, 5*time.Second).Should(ContainSubstring("invalid validation agent image reference"))
+			for _, name := range managerPodNames() {
+				if !slices.Contains(before, name) {
+					newPod = name
+					return name
+				}
+			}
+			return ""
+		}, 2*time.Minute, 2*time.Second).ShouldNot(BeEmpty())
+
+		By("waiting for the new manager pod to exit with a validation error")
+		Eventually(managerPodLogs, 2*time.Minute, 5*time.Second,
+			newPod).Should(ContainSubstring("invalid validation agent image reference"))
 	})
 
 	It("should start normally with a pinned agent image override", func() {
