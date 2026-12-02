@@ -52,6 +52,7 @@ metadata:
     capabilities: Seamless Upgrades
     containerImage: ghcr.io/sigstore/model-validation-operator:v1.0.0
     createdAt: "2026-11-16T12:26:37Z"
+    olm.skipRange: ">=0.1.1-0 <1.0.0"
     operatorframework.io/suggested-namespace: model-validation-operator-system
     operatorframework.io/suggested-namespace-template: '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"model-validation-operator-system","labels":{"openshift.io/cluster-monitoring":"true"}}}'
     operators.operatorframework.io/builder: operator-sdk-v1.42.0
