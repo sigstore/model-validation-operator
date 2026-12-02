@@ -16,6 +16,7 @@ package e2eolm
 
 import (
 	"fmt"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -101,5 +102,14 @@ var _ = JustAfterEach(func() {
 	}
 	if podOutput, err := utils.KubectlGet("pods", "", operatorNamespace, "wide"); err == nil {
 		_, _ = fmt.Fprintf(GinkgoWriter, "Pods: %s\n", podOutput)
+	}
+	if csvDescribe, err := utils.Run(exec.Command("kubectl", "describe", "csv", "-n", operatorNamespace)); err == nil {
+		_, _ = fmt.Fprintf(GinkgoWriter, "CSV describe:\n%s\n", csvDescribe)
+	}
+	if events, err := utils.Run(exec.Command("kubectl", "get", "events", "-n", operatorNamespace, "--sort-by=.lastTimestamp")); err == nil {
+		_, _ = fmt.Fprintf(GinkgoWriter, "Events:\n%s\n", events)
+	}
+	if csvStatus, err := utils.Run(exec.Command("kubectl", "get", "csv", "-n", operatorNamespace, "-o", "yaml")); err == nil {
+		_, _ = fmt.Fprintf(GinkgoWriter, "CSV yaml:\n%s\n", csvStatus)
 	}
 })
