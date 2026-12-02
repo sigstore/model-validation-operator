@@ -1,0 +1,110 @@
+/*
+Copyright 2025.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package e2e
+
+import (
+	"os/exec"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2" //nolint:revive
+	. "github.com/onsi/gomega"    //nolint:revive
+
+	utils "github.com/sigstore/model-validation-operator/test/utils"
+)
+
+// managerDeploymentName is the kustomize-prefixed name of the manager Deployment.
+const managerDeploymentName = "model-validation-controller-manager"
+
+var _ = Describe("Validation Agent Image Validation", Ordered, Serial, func() {
+	It("should refuse to start with a mutable agent image override", func() {
+		By("setting an invalid (mutable latest) agent image override")
+		setEnv := exec.Command("kubectl", "set", "env",
+			"deployment", managerDeploymentName,
+			"-n", operatorNamespace,
+			"VALIDATION_AGENT_IMAGE=ghcr.io/sigstore/model-validation-agent:latest")
+		_, err := utils.Run(setEnv)
+		Expect(err).NotTo(HaveOccurred(), "Failed to set invalid agent image env")
+
+		// Restore the operator even if assertions fail below, so the rest of
+		// the suite is not left with a crash-looping manager.
+		DeferCleanup(func() {
+			By("removing the agent image override")
+			unsetEnv := exec.Command("kubectl", "set", "env",
+				"deployment", managerDeploymentName,
+				"-n", operatorNamespace,
+				"VALIDATION_AGENT_IMAGE-")
+			_, _ = utils.Run(unsetEnv)
+
+			By("waiting for the operator to become available again")
+			Eventually(func() error {
+				cmd := exec.Command("kubectl", "rollout", "status",
+					"deployment", managerDeploymentName,
+					"-n", operatorNamespace, "--timeout=30s")
+				_, err := utils.Run(cmd)
+				return err
+			}, 2*time.Minute, 5*time.Second).Should(Succeed())
+		})
+
+		By("waiting for the manager to exit with a validation error")
+		Eventually(func(g Gomega) string {
+			cmd := exec.Command("kubectl", "logs",
+				"-l", "control-plane=controller-manager",
+				"-n", operatorNamespace, "--tail=50")
+			logs, err := utils.Run(cmd)
+			g.Expect(err).NotTo(HaveOccurred())
+			return logs
+		}, 2*time.Minute, 5*time.Second).Should(ContainSubstring("invalid validation agent image reference"))
+	})
+
+	It("should start normally with a pinned agent image override", func() {
+		By("setting a valid (version tag) agent image override")
+		setEnv := exec.Command("kubectl", "set", "env",
+			"deployment", managerDeploymentName,
+			"-n", operatorNamespace,
+			"VALIDATION_AGENT_IMAGE=ghcr.io/sigstore/model-validation-agent:v1.0.0")
+		_, err := utils.Run(setEnv)
+		Expect(err).NotTo(HaveOccurred(), "Failed to set valid agent image env")
+
+		DeferCleanup(func() {
+			By("removing the agent image override")
+			unsetEnv := exec.Command("kubectl", "set", "env",
+				"deployment", managerDeploymentName,
+				"-n", operatorNamespace,
+				"VALIDATION_AGENT_IMAGE-")
+			_, _ = utils.Run(unsetEnv)
+
+			By("waiting for the operator to become available again")
+			Eventually(func() error {
+				cmd := exec.Command("kubectl", "rollout", "status",
+					"deployment", managerDeploymentName,
+					"-n", operatorNamespace, "--timeout=30s")
+				_, err := utils.Run(cmd)
+				return err
+			}, 2*time.Minute, 5*time.Second).Should(Succeed())
+		})
+
+		By("waiting for the rollout to complete with the valid override")
+		Eventually(func() error {
+			cmd := exec.Command("kubectl", "rollout", "status",
+				"deployment", managerDeploymentName,
+				"-n", operatorNamespace, "--timeout=30s")
+			_, err := utils.Run(cmd)
+			return err
+		}, 2*time.Minute, 5*time.Second).Should(Succeed(),
+			"Operator should start and become ready with a pinned agent image override")
+	})
+})

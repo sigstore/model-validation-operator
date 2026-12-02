@@ -148,6 +148,14 @@ func main() {
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 
+	// Reject mutable or malformed agent image references early: the value is
+	// injected directly into user pods, so a bad override must fail startup
+	// rather than propagate to workload specs.
+	if err := utils.ValidateImageRef(constants.ModelValidationAgentImage); err != nil {
+		setupLog.Error(err, "invalid validation agent image reference")
+		os.Exit(1)
+	}
+
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 
 	otelShutdown, err := metrics.SetupOTelMetrics()
