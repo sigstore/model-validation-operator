@@ -36,5 +36,10 @@ var curlPodTemplate []byte
 //go:embed testdata/modelvalidation_continuous_template.yaml
 var modelValidationContinuousTemplate []byte
 
+// ModelValidation CR template with PKI configuration
+//
+//go:embed testdata/modelvalidation_pki_template.yaml
+var modelValidationPKITemplate []byte
+
 //go:embed testdata/clusterrolebinding_template.yaml
 var clusterRoleBindingTemplate []byte
