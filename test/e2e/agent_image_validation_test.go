@@ -102,8 +102,9 @@ var _ = Describe("Validation Agent Image Validation", Ordered, Serial, func() {
 		}, 2*time.Minute, 2*time.Second).ShouldNot(BeEmpty())
 
 		By("waiting for the new manager pod to exit with a validation error")
-		Eventually(managerPodLogs, 2*time.Minute, 5*time.Second,
-			newPod).Should(ContainSubstring("invalid validation agent image reference"))
+		Eventually(func() string {
+			return managerPodLogs(newPod)
+		}, 2*time.Minute, 5*time.Second).Should(ContainSubstring("invalid validation agent image reference"))
 	})
 
 	It("should start normally with a pinned agent image override", func() {
