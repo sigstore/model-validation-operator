@@ -17,6 +17,7 @@ limitations under the License.
 package e2e
 
 import (
+	"fmt"
 	"os/exec"
 	"slices"
 	"strings"
@@ -44,15 +45,39 @@ func managerPodNames() []string {
 	return strings.Fields(out)
 }
 
-// managerPodLogs returns the recent logs of a specific manager pod.
+// managerPodLogs returns the recent logs of a specific manager pod. Errors are
+// surfaced to the GinkgoWriter rather than swallowed, so a failing log fetch
+// is diagnosable in CI output instead of looking like empty logs.
 func managerPodLogs(pod string) string {
 	cmd := exec.Command("kubectl", "logs", pod,
 		"-n", operatorNamespace, "--tail=20")
 	out, err := utils.Run(cmd)
 	if err != nil {
+		_, _ = fmt.Fprintf(GinkgoWriter, "kubectl logs %s failed: %v %s\n", pod, err, out)
 		return ""
 	}
 	return out
+}
+
+// restoreAgentImageOverride removes the VALIDATION_AGENT_IMAGE override from
+// the manager deployment and waits for the operator to become available
+// again, so the rest of the suite is never left with a crash-looping manager.
+func restoreAgentImageOverride() {
+	By("removing the agent image override")
+	unsetEnv := exec.Command("kubectl", "set", "env",
+		"deployment", managerDeploymentName,
+		"-n", operatorNamespace,
+		"VALIDATION_AGENT_IMAGE-")
+	_, _ = utils.Run(unsetEnv)
+
+	By("waiting for the operator to become available again")
+	Eventually(func() error {
+		cmd := exec.Command("kubectl", "rollout", "status",
+			"deployment", managerDeploymentName,
+			"-n", operatorNamespace, "--timeout=10s")
+		_, err := utils.Run(cmd)
+		return err
+	}, 2*time.Minute, 5*time.Second).Should(Succeed())
 }
 
 var _ = Describe("Validation Agent Image Validation", Ordered, Serial, func() {
@@ -69,25 +94,7 @@ var _ = Describe("Validation Agent Image Validation", Ordered, Serial, func() {
 		_, err := utils.Run(setEnv)
 		Expect(err).NotTo(HaveOccurred(), "Failed to set invalid agent image env")
 
-		// Restore the operator even if assertions fail below, so the rest of
-		// the suite is not left with a crash-looping manager.
-		DeferCleanup(func() {
-			By("removing the agent image override")
-			unsetEnv := exec.Command("kubectl", "set", "env",
-				"deployment", managerDeploymentName,
-				"-n", operatorNamespace,
-				"VALIDATION_AGENT_IMAGE-")
-			_, _ = utils.Run(unsetEnv)
-
-			By("waiting for the operator to become available again")
-			Eventually(func() error {
-				cmd := exec.Command("kubectl", "rollout", "status",
-					"deployment", managerDeploymentName,
-					"-n", operatorNamespace, "--timeout=30s")
-				_, err := utils.Run(cmd)
-				return err
-			}, 2*time.Minute, 5*time.Second).Should(Succeed())
-		})
+		DeferCleanup(restoreAgentImageOverride)
 
 		By("waiting for a new manager pod to be rolled out")
 		var newPod string
@@ -116,29 +123,13 @@ var _ = Describe("Validation Agent Image Validation", Ordered, Serial, func() {
 		_, err := utils.Run(setEnv)
 		Expect(err).NotTo(HaveOccurred(), "Failed to set valid agent image env")
 
-		DeferCleanup(func() {
-			By("removing the agent image override")
-			unsetEnv := exec.Command("kubectl", "set", "env",
-				"deployment", managerDeploymentName,
-				"-n", operatorNamespace,
-				"VALIDATION_AGENT_IMAGE-")
-			_, _ = utils.Run(unsetEnv)
-
-			By("waiting for the operator to become available again")
-			Eventually(func() error {
-				cmd := exec.Command("kubectl", "rollout", "status",
-					"deployment", managerDeploymentName,
-					"-n", operatorNamespace, "--timeout=30s")
-				_, err := utils.Run(cmd)
-				return err
-			}, 2*time.Minute, 5*time.Second).Should(Succeed())
-		})
+		DeferCleanup(restoreAgentImageOverride)
 
 		By("waiting for the rollout to complete with the valid override")
 		Eventually(func() error {
 			cmd := exec.Command("kubectl", "rollout", "status",
 				"deployment", managerDeploymentName,
-				"-n", operatorNamespace, "--timeout=30s")
+				"-n", operatorNamespace, "--timeout=10s")
 			_, err := utils.Run(cmd)
 			return err
 		}, 2*time.Minute, 5*time.Second).Should(Succeed(),
