@@ -31,5 +31,9 @@ var (
 	// continuous validation modes.
 	// This can be overridden at build time via ldflags:
 	//   go build -ldflags="-X github.com/sigstore/model-validation-operator/internal/constants.ModelValidationAgentImage=myimage:tag"
-	ModelValidationAgentImage = "ghcr.io/sigstore/model-validation-agent:v0.1.0"
+	// The default tracks the Makefile VERSION so it stays aligned with the
+	// agent image built by `make docker-build`. It must be a version tag or
+	// digest; the value is validated at startup and mutable "latest" style
+	// references are rejected.
+	ModelValidationAgentImage = "ghcr.io/sigstore/model-validation-agent:v1.0.0"
 )

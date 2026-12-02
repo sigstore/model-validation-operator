@@ -150,6 +150,16 @@ func main() {
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 
+	// Reject mutable or malformed agent image references early: the value is
+	// injected directly into user pods, so a bad override must fail startup
+	// rather than propagate to workload specs. This must run after
+	// ctrl.SetLogger — before it, setupLog routes to a no-op sink and the
+	// fatal error would never reach the container's log stream.
+	if err := utils.ValidateImageRef(constants.ModelValidationAgentImage); err != nil {
+		setupLog.Error(err, "invalid validation agent image reference")
+		os.Exit(1)
+	}
+
 	otelShutdown, err := metrics.SetupOTelMetrics()
 	if err != nil {
 		setupLog.Error(err, "unable to set up OTel metrics")
