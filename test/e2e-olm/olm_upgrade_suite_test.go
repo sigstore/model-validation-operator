@@ -31,6 +31,7 @@ const (
 )
 
 var olmNamespace string
+var catalogNamespace string
 
 func detectOLMNamespace() string {
 	if utils.KubectlResourceExists("ns", "openshift-operator-lifecycle-manager", "") {
@@ -53,6 +54,12 @@ var _ = BeforeSuite(func() {
 	By("detecting OLM namespace")
 	olmNamespace = detectOLMNamespace()
 	_, _ = fmt.Fprintf(GinkgoWriter, "Using OLM namespace: %s\n", olmNamespace)
+
+	catalogNamespace = olmNamespace
+	if utils.KubectlResourceExists("ns", "openshift-marketplace", "") {
+		catalogNamespace = "openshift-marketplace"
+	}
+	_, _ = fmt.Fprintf(GinkgoWriter, "Using CatalogSource namespace: %s\n", catalogNamespace)
 
 	By("verifying OLM is installed")
 	Expect(utils.KubectlResourceExists("ns", olmNamespace, "")).To(BeTrue(),

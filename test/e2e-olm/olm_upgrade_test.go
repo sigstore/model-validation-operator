@@ -107,7 +107,7 @@ var _ = Describe("OLM Upgrade", Ordered, func() {
 			cleanupResource("subscription", subscriptionName, operatorNamespace)
 			cleanupResource("csv", "", operatorNamespace)
 			cleanupResource("operatorgroup", operatorGroupName, operatorNamespace)
-			cleanupResource("catalogsource", catalogName, olmNamespace)
+			cleanupResource("catalogsource", catalogName, catalogNamespace)
 		})
 	})
 
@@ -115,14 +115,14 @@ var _ = Describe("OLM Upgrade", Ordered, func() {
 		By("creating a CatalogSource with the base catalog image")
 		err := utils.KubectlApply(catalogSourceTemplate, utils.CatalogSourceTemplateData{
 			Name:      catalogName,
-			Namespace: olmNamespace,
+			Namespace: catalogNamespace,
 			Image:     baseCatalogImage,
 		})
 		Expect(err).NotTo(HaveOccurred(), "Failed to create CatalogSource")
 
 		By("waiting for CatalogSource to be ready")
 		Eventually(func(g Gomega) {
-			status, err := utils.KubectlGet("catalogsource", catalogName, olmNamespace,
+			status, err := utils.KubectlGet("catalogsource", catalogName, catalogNamespace,
 				"jsonpath={.status.connectionState.lastObservedState}")
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(status).To(Equal("READY"))
@@ -142,7 +142,7 @@ var _ = Describe("OLM Upgrade", Ordered, func() {
 			Channel:                channelName,
 			PackageName:            packageName,
 			CatalogSourceName:      catalogName,
-			CatalogSourceNamespace: olmNamespace,
+			CatalogSourceNamespace: catalogNamespace,
 		})
 		Expect(err).NotTo(HaveOccurred(), "Failed to create Subscription")
 
@@ -233,13 +233,13 @@ var _ = Describe("OLM Upgrade", Ordered, func() {
 		_, _ = fmt.Fprintf(GinkgoWriter, "  Pre-upgrade image: %s\n", preUpgradeImage)
 
 		By(fmt.Sprintf("patching CatalogSource to use target catalog: %s", targetCatalogImage))
-		err := utils.KubectlPatch("catalogsource", catalogName, olmNamespace, "merge",
+		err := utils.KubectlPatch("catalogsource", catalogName, catalogNamespace, "merge",
 			fmt.Sprintf(`{"spec":{"image":"%s"}}`, targetCatalogImage))
 		Expect(err).NotTo(HaveOccurred(), "Failed to patch CatalogSource")
 
 		By("waiting for CatalogSource to reconnect with updated catalog")
 		Eventually(func(g Gomega) {
-			status, err := utils.KubectlGet("catalogsource", catalogName, olmNamespace,
+			status, err := utils.KubectlGet("catalogsource", catalogName, catalogNamespace,
 				"jsonpath={.status.connectionState.lastObservedState}")
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(status).To(Equal("READY"))
