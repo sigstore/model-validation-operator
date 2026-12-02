@@ -8,6 +8,6 @@ entries:
     name: "@@CHANNEL@@"
     entries:
       - name: "@@BUNDLE_NAME@@"
-        replaces: "@@PREVIOUS_BUNDLE_NAME@@"
+        skipRange: "@@SKIP_RANGE@@"
   - schema: olm.bundle
     image: "@@BUNDLE_IMAGE@@"

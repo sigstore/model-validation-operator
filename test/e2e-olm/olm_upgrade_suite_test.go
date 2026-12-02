@@ -89,17 +89,3 @@ var _ = BeforeSuite(func() {
 var _ = AfterSuite(func() {
 	_, _ = fmt.Fprintf(GinkgoWriter, "OLM upgrade test suite cleanup complete\n")
 })
-
-var _ = JustAfterEach(func() {
-	if !CurrentSpecReport().Failed() {
-		return
-	}
-
-	_, _ = fmt.Fprintf(GinkgoWriter, "----------------------- Dumping operator resources -----------------------\n")
-	if csvOutput, err := utils.KubectlGet("csv", "", operatorNamespace, "wide"); err == nil {
-		_, _ = fmt.Fprintf(GinkgoWriter, "CSVs: %s\n", csvOutput)
-	}
-	if podOutput, err := utils.KubectlGet("pods", "", operatorNamespace, "wide"); err == nil {
-		_, _ = fmt.Fprintf(GinkgoWriter, "Pods: %s\n", podOutput)
-	}
-})

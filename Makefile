@@ -5,6 +5,14 @@
 # - use environment variables to overwrite this value (e.g export VERSION=1.0.1)
 VERSION ?= 1.0.0
 
+# Select the previous release version for VERSION. The initial stable release
+# keeps the tech-preview version in range; later releases use the previous tag.
+PREVIOUS_RELEASE_VERSION ?= $(if $(filter 1.0.0,$(VERSION)),0.1.1,$(shell \
+	{ git tag --list 'v[0-9]*' | sed -E 's/^v//'; printf '%s\n' '$(VERSION)'; } | \
+	grep -E '^[0-9]+\.[0-9]+\.[0-9]+$$' | sort -Vu | \
+	awk -v current='$(VERSION)' '$$0 == current { if (previous != "") print previous; exit } { previous = $$0 }'))
+BUNDLE_SKIP_RANGE ?= $(if $(PREVIOUS_RELEASE_VERSION),>=$(PREVIOUS_RELEASE_VERSION)-0 <$(VERSION),)
+
 # CHANNELS define the bundle channels used in the bundle.
 # Add a new line here if you would like to change its default config. (E.g CHANNELS = "candidate,fast,stable")
 # To re-generate a bundle for other specific channels without changing the standard setup, you can:
@@ -383,6 +391,7 @@ endif
 
 .PHONY: generate-bundle
 generate-bundle: manifests kustomize operator-sdk ## Generate and validate one OLM bundle variant.
+	@test -n "$(BUNDLE_SKIP_RANGE)" || { echo "Unable to derive BUNDLE_SKIP_RANGE; fetch release tags or set BUNDLE_SKIP_RANGE explicitly" >&2; exit 1; }
 	$(OPERATOR_SDK) generate kustomize manifests -q
 	cd config/overlays/$(BUNDLE_IMAGE_OVERLAY) && $(KUSTOMIZE) edit set image controller=$(IMG)
 	mkdir -p $(BUNDLE_DIR)
@@ -410,6 +419,7 @@ generate-bundle: manifests kustomize operator-sdk ## Generate and validate one O
 	$(KUSTOMIZE) build "$$patch_dir" > "$$csv.tmp"; \
 	mv "$$csv.tmp" "$$csv"; \
 	rm -rf "$$patch_dir"
+	@sed -i '/^  annotations:$$/a\    olm.skipRange: "$(BUNDLE_SKIP_RANGE)"' "$(BUNDLE_DIR)/manifests/model-validation-operator.clusterserviceversion.yaml"
 	$(OPERATOR_SDK) bundle validate $(BUNDLE_DIR)
 
 .PHONY: bundle
@@ -458,17 +468,18 @@ CATALOG_TEMPLATE ?= catalog/template.yaml
 CATALOG_FBC_DIR ?= build/catalog
 CATALOG_CHANNEL ?= stable
 CATALOG_BUNDLE_NAME ?= model-validation-operator.v$(VERSION)
-CATALOG_REPLACES ?= model-validation-operator.v0.1.1
+CATALOG_SKIP_RANGE ?= $(BUNDLE_SKIP_RANGE)
 CATALOG_RENDER_FLAGS ?=
 
 .PHONY: catalog-render
 catalog-render: opm ## Render the FBC catalog template using the published bundle image.
+	@test -n "$(CATALOG_SKIP_RANGE)" || { echo "Unable to derive CATALOG_SKIP_RANGE; fetch release tags or set CATALOG_SKIP_RANGE explicitly" >&2; exit 1; }
 	mkdir -p $(CATALOG_FBC_DIR)
 	sed \
 		-e 's|@@BUNDLE_IMAGE@@|$(CATALOG_BUNDLE_IMG)|g' \
 		-e 's|@@BUNDLE_NAME@@|$(CATALOG_BUNDLE_NAME)|g' \
 		-e 's|@@CHANNEL@@|$(CATALOG_CHANNEL)|g' \
-		-e 's|@@PREVIOUS_BUNDLE_NAME@@|$(CATALOG_REPLACES)|g' \
+		-e 's|@@SKIP_RANGE@@|$(CATALOG_SKIP_RANGE)|g' \
 		$(CATALOG_TEMPLATE) > $(CATALOG_FBC_DIR)/template.yaml
 	"$(OPM)" alpha render-template basic $(CATALOG_FBC_DIR)/template.yaml -o yaml $(CATALOG_RENDER_FLAGS) > $(CATALOG_FBC_DIR)/index.yaml
 
@@ -480,11 +491,16 @@ catalog-validate: catalog-render ## Validate the rendered FBC catalog.
 catalog-build: catalog-validate ## Build an FBC catalog image.
 	rm -f $(CATALOG_FBC_DIR).Dockerfile
 	"$(OPM)" generate dockerfile $(CATALOG_FBC_DIR)
-	$(CONTAINER_TOOL) build -f $(CATALOG_FBC_DIR).Dockerfile -t $(CATALOG_IMG) .
+	$(CONTAINER_TOOL) build -f $(CATALOG_FBC_DIR).Dockerfile -t $(CATALOG_IMG) $(dir $(CATALOG_FBC_DIR))
 
 .PHONY: catalog-push
 catalog-push: catalog-build ## Build and push an FBC catalog image.
 	$(CONTAINER_TOOL) push $(CATALOG_IMG)
+
+.PHONY: print-bundle-skip-range
+print-bundle-skip-range: ## Print the automatically derived bundle upgrade range.
+	@test -n "$(BUNDLE_SKIP_RANGE)" || { echo "Unable to derive BUNDLE_SKIP_RANGE; fetch release tags or set BUNDLE_SKIP_RANGE explicitly" >&2; exit 1; }
+	@printf '%s\n' '$(BUNDLE_SKIP_RANGE)'
 
 ##@ Overlay Deployment
 

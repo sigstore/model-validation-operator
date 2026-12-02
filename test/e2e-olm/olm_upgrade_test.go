@@ -51,16 +51,16 @@ func envOrDefault(key, defaultValue string) string {
 
 var _ = Describe("OLM Upgrade", Ordered, func() {
 	var (
-		baseCatalogImage       string
-		targetCatalogImage     string
-		channelName            string
-		packageName            string
-		expectedBaseCSV        string
-		expectedTargetCSV      string
-		expectedBaseVersion    string
-		expectedTargetVersion  string
-		expectedTargetReplaces string
-		baseCSV                string
+		baseCatalogImage        string
+		targetCatalogImage      string
+		channelName             string
+		packageName             string
+		expectedBaseCSV         string
+		expectedTargetCSV       string
+		expectedBaseVersion     string
+		expectedTargetVersion   string
+		expectedTargetSkipRange string
+		baseCSV                 string
 	)
 
 	const (
@@ -83,7 +83,7 @@ var _ = Describe("OLM Upgrade", Ordered, func() {
 		expectedTargetCSV = os.Getenv("OLM_EXPECTED_TARGET_CSV")
 		expectedBaseVersion = os.Getenv("OLM_EXPECTED_BASE_VERSION")
 		expectedTargetVersion = os.Getenv("OLM_EXPECTED_TARGET_VERSION")
-		expectedTargetReplaces = os.Getenv("OLM_EXPECTED_TARGET_REPLACES")
+		expectedTargetSkipRange = os.Getenv("OLM_EXPECTED_TARGET_SKIP_RANGE")
 
 		_, _ = fmt.Fprintf(GinkgoWriter, "OLM Upgrade Test Configuration:\n")
 		_, _ = fmt.Fprintf(GinkgoWriter, "  Base catalog: %s\n", baseCatalogImage)
@@ -95,6 +95,9 @@ var _ = Describe("OLM Upgrade", Ordered, func() {
 		}
 		if expectedTargetCSV != "" {
 			_, _ = fmt.Fprintf(GinkgoWriter, "  Expected target CSV: %s\n", expectedTargetCSV)
+		}
+		if expectedTargetSkipRange != "" {
+			_, _ = fmt.Fprintf(GinkgoWriter, "  Expected target skip range: %s\n", expectedTargetSkipRange)
 		}
 
 		DeferCleanup(func() {
@@ -266,11 +269,11 @@ var _ = Describe("OLM Upgrade", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(version).To(Equal(expectedTargetVersion))
 		}
-		if expectedTargetReplaces != "" {
-			replaces, err := utils.KubectlGet("csv", upgradeCSV, operatorNamespace,
-				"jsonpath={.spec.replaces}")
+		if expectedTargetSkipRange != "" {
+			skipRange, err := utils.KubectlGet("csv", upgradeCSV, operatorNamespace,
+				"jsonpath={.metadata.annotations.olm\\.skipRange}")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(replaces).To(Equal(expectedTargetReplaces))
+			Expect(skipRange).To(Equal(expectedTargetSkipRange))
 		}
 		_, _ = fmt.Fprintf(GinkgoWriter, "  Upgraded CSV: %s (was: %s)\n", upgradeCSV, baseCSV)
 
