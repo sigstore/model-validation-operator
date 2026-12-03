@@ -83,19 +83,6 @@ func (p *podInterceptor) Handle(ctx context.Context, req admission.Request) (res
 		return admission.Errored(http.StatusBadRequest, err)
 	}
 
-	// Finalizer removal must not depend on a ModelValidation that may already
-	// have been deleted. The API server's old object confirms that this is the
-	// same Pod and it was already terminating before this update.
-	if req.Operation == admissionv1.Update && !pod.DeletionTimestamp.IsZero() {
-		oldPod := &corev1.Pod{}
-		if err := p.decoder.DecodeRaw(req.OldObject, oldPod); err != nil {
-			return admission.Errored(http.StatusBadRequest, err)
-		}
-		if !oldPod.DeletionTimestamp.IsZero() && oldPod.UID != "" && oldPod.UID == pod.UID {
-			return admission.Allowed("terminating pod cleanup, no injection needed")
-		}
-	}
-
 	// Check if namespace should be ignored
 	ns := &corev1.Namespace{}
 	if err := p.client.Get(ctx, client.ObjectKey{Name: req.Namespace}, ns); err != nil {
@@ -114,6 +101,16 @@ func (p *podInterceptor) Handle(ctx context.Context, req admission.Request) (res
 		return admission.Allowed("no ModelValidation label found, no action needed")
 	}
 
+	// Updates to an injected Pod, such as finalizer removal, must not depend on a
+	// ModelValidation that may already have been deleted. CREATE keeps the CR lookup.
+	if req.Operation == admissionv1.Update {
+		if name := injectedValidationContainer(pod); name != "" {
+			logger.V(1).Info("Validation container already exists, skipping",
+				"pod", pod.Name, "namespace", req.Namespace, "container", name)
+			return admission.Allowed("validation exists, no action needed")
+		}
+	}
+
 	mv := &v1alpha1.ModelValidation{}
 	err := p.client.Get(ctx, client.ObjectKey{Name: modelValidationName, Namespace: pod.Namespace}, mv)
 	if err != nil {
@@ -121,17 +118,10 @@ func (p *podInterceptor) Handle(ctx context.Context, req admission.Request) (res
 		return admission.Errored(http.StatusBadRequest, err) // Fail deployment if CR not found
 	}
 	// NOTE: check if validation sidecar is already injected. Then no action needed.
-	for _, c := range pod.Spec.InitContainers {
-		if c.Name == constants.ModelValidationInitContainerName {
-			logger.V(1).Info("Validation init container already exists, skipping", "pod", pod.Name, "namespace", req.Namespace)
-			return admission.Allowed("validation exists, no action needed")
-		}
-	}
-	for _, c := range pod.Spec.Containers {
-		if c.Name == constants.ModelValidationSidecarContainerName {
-			logger.V(1).Info("Validation sidecar already exists, skipping", "pod", pod.Name, "namespace", req.Namespace)
-			return admission.Allowed("validation exists, no action needed")
-		}
+	if name := injectedValidationContainer(pod); name != "" {
+		logger.V(1).Info("Validation container already exists, skipping",
+			"pod", pod.Name, "namespace", req.Namespace, "container", name)
+		return admission.Allowed("validation exists, no action needed")
 	}
 
 	mergedModel := mergeModelWithAnnotations(logger, mv.Spec.Model, pod.Annotations)
@@ -202,6 +192,22 @@ func (p *podInterceptor) Handle(ctx context.Context, req admission.Request) (res
 	}
 
 	return admission.PatchResponseFromRaw(req.Object.Raw, marshaledPod)
+}
+
+// injectedValidationContainer returns the name of the validation init container
+// or legacy sidecar if the Pod already has one, or an empty string otherwise.
+func injectedValidationContainer(pod *corev1.Pod) string {
+	for _, c := range pod.Spec.InitContainers {
+		if c.Name == constants.ModelValidationInitContainerName {
+			return c.Name
+		}
+	}
+	for _, c := range pod.Spec.Containers {
+		if c.Name == constants.ModelValidationSidecarContainerName {
+			return c.Name
+		}
+	}
+	return ""
 }
 
 func buildValidationContainer(

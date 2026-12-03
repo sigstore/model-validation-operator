@@ -30,8 +30,10 @@ import (
 	. "github.com/onsi/ginkgo/v2" //nolint:revive
 	. "github.com/onsi/gomega"    //nolint:revive
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/utils/ptr"
 
 	"github.com/sigstore/model-validation-operator/internal/constants"
+	"github.com/sigstore/model-validation-operator/internal/testutil"
 	utils "github.com/sigstore/model-validation-operator/test/utils"
 )
 
@@ -43,67 +45,131 @@ func defaultValidationPodData(podName, namespace, modelName string) utils.PodTem
 	return utils.DefaultPodData(podName, namespace, modelName, "validation")
 }
 
+// runnableTestPod builds a labeled Pod with CreateTestPod, replacing its placeholder
+// image with the runnable container and volume settings used by the E2E Pod fixture.
+func runnableTestPod(data utils.PodTemplateData) *corev1.Pod {
+	labels := map[string]string{constants.ModelValidationLabel: data.ModelName}
+	if data.TestBatch != "" {
+		labels["test-batch"] = data.TestBatch
+	}
+	pod := testutil.CreateTestPod(testutil.TestPodOptions{Name: data.PodName, Namespace: data.Namespace, Labels: labels})
+	pod.APIVersion, pod.Kind = "v1", "Pod"
+	pod.UID = ""
+	pod.Spec.RestartPolicy = corev1.RestartPolicyNever
+
+	container := &pod.Spec.Containers[0]
+	container.Image = "busybox:latest"
+	container.Command = []string{"sh", "-c", "sleep 3600"}
+	container.SecurityContext = &corev1.SecurityContext{
+		AllowPrivilegeEscalation: ptr.To(false),
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+		RunAsNonRoot:             ptr.To(true),
+		RunAsUser:                ptr.To(int64(1000)),
+		SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}
+	for _, m := range data.VolumeMounts {
+		container.VolumeMounts = append(container.VolumeMounts,
+			corev1.VolumeMount{Name: m.Name, MountPath: m.MountPath, ReadOnly: m.ReadOnly})
+	}
+	for _, v := range data.Volumes {
+		volume := corev1.Volume{Name: v.Name}
+		if v.HostPath != nil {
+			volume.HostPath = &corev1.HostPathVolumeSource{
+				Path: v.HostPath.Path,
+				Type: ptr.To(corev1.HostPathType(v.HostPath.Type)),
+			}
+		}
+		pod.Spec.Volumes = append(pod.Spec.Volumes, volume)
+	}
+	return pod
+}
+
+// boundedKubectl runs kubectl in the validation test namespace with bounded request and command timeouts.
+func boundedKubectl(ctx context.Context, input string, args ...string) (string, error) {
+	commandCtx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	args = append([]string{"--request-timeout=10s", "-n", validationTestNamespace}, args...)
+	cmd := exec.CommandContext(commandCtx, "kubectl", args...)
+	cmd.Stdin = strings.NewReader(input)
+	return utils.Run(cmd)
+}
+
+func applyTemplate(ctx context.Context, source []byte, data any) {
+	var manifest strings.Builder
+	tmpl, err := template.New("manifest").Parse(string(source))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(tmpl.Execute(&manifest, data)).To(Succeed())
+	_, err = boundedKubectl(ctx, manifest.String(), "apply", "-f", "-")
+	Expect(err).NotTo(HaveOccurred())
+}
+
+// createInjectedPodThenDeleteCR creates a ModelValidation and an injected Pod referencing it,
+// then deletes the ModelValidation while the Pod is still active.
+func createInjectedPodThenDeleteCR(ctx context.Context, modelName, podName string) {
+	modelData := utils.CRTemplateData{ModelName: modelName, Namespace: validationTestNamespace}
+	DeferCleanup(func(cleanupCtx SpecContext) {
+		// Restore the CR so finalizer cleanup also works when the webhook still blocks updates.
+		applyTemplate(cleanupCtx, modelValidationTemplate, modelData)
+		_, err := boundedKubectl(cleanupCtx, "", "delete", "pod", podName, "--ignore-not-found=true", "--timeout=30s")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = boundedKubectl(cleanupCtx, "", "delete", "modelvalidation", modelName,
+			"--ignore-not-found=true", "--timeout=30s")
+		Expect(err).NotTo(HaveOccurred())
+	}, NodeTimeout(90*time.Second))
+
+	By("creating a ModelValidation and a Pod referencing it")
+	applyTemplate(ctx, modelValidationTemplate, modelData)
+	podJSON, err := json.Marshal(runnableTestPod(defaultValidationPodData(podName, validationTestNamespace, modelName)))
+	Expect(err).NotTo(HaveOccurred())
+	_, err = boundedKubectl(ctx, string(podJSON), "apply", "-f", "-")
+	Expect(err).NotTo(HaveOccurred())
+
+	By("verifying the webhook injected validation and added its finalizer")
+	Eventually(ctx, func(g Gomega) {
+		output, err := boundedKubectl(ctx, "", "get", "pod", podName, "-o", "json")
+		g.Expect(err).NotTo(HaveOccurred())
+		var pod corev1.Pod
+		g.Expect(json.Unmarshal([]byte(output), &pod)).To(Succeed())
+		g.Expect(utils.HasValidationContainer(&pod)).To(BeTrue())
+		g.Expect(pod.Finalizers).To(ContainElement(constants.ModelValidationFinalizer))
+	}, 30*time.Second, time.Second).Should(Succeed())
+
+	By("deleting the ModelValidation before its Pod")
+	_, err = boundedKubectl(ctx, "", "delete", "modelvalidation", modelName, "--wait=true", "--timeout=30s")
+	Expect(err).NotTo(HaveOccurred())
+}
+
 var _ = Describe("ModelValidation Success/Failure Scenarios", Ordered, func() {
 	Context("Validation Success and Failure", func() {
 		It("should remove a terminating pod after its ModelValidation is deleted", func(ctx SpecContext) {
-			const modelName = "cleanup-after-cr-deletion"
 			const podName = "cleanup-after-cr-deletion-pod"
-			modelData := utils.CRTemplateData{ModelName: modelName, Namespace: validationTestNamespace}
-			podData := defaultValidationPodData(podName, validationTestNamespace, modelName)
-			kubectl := func(ctx context.Context, input string, args ...string) (string, error) {
-				commandCtx, cancel := context.WithTimeout(ctx, 40*time.Second)
-				defer cancel()
-				args = append([]string{"--request-timeout=10s", "-n", validationTestNamespace}, args...)
-				cmd := exec.CommandContext(commandCtx, "kubectl", args...)
-				cmd.Stdin = strings.NewReader(input)
-				return utils.Run(cmd)
-			}
-			apply := func(ctx context.Context, source []byte, data any) {
-				var manifest strings.Builder
-				tmpl, err := template.New("cleanup").Parse(string(source))
-				Expect(err).NotTo(HaveOccurred())
-				Expect(tmpl.Execute(&manifest, data)).To(Succeed())
-				_, err = kubectl(ctx, manifest.String(), "apply", "-f", "-")
-				Expect(err).NotTo(HaveOccurred())
-			}
-			DeferCleanup(func(cleanupCtx SpecContext) {
-				// Restore the CR so finalizer cleanup also works when this regression fails.
-				apply(cleanupCtx, modelValidationTemplate, modelData)
-				_, err := kubectl(cleanupCtx, "", "delete", "pod", podName, "--ignore-not-found=true", "--timeout=30s")
-				Expect(err).NotTo(HaveOccurred())
-				_, err = kubectl(cleanupCtx, "", "delete", "modelvalidation", modelName,
-					"--ignore-not-found=true", "--timeout=30s")
-				Expect(err).NotTo(HaveOccurred())
-			}, NodeTimeout(90*time.Second))
-
-			By("creating a ModelValidation and a Pod referencing it")
-			apply(ctx, modelValidationTemplate, modelData)
-			apply(ctx, podTemplate, podData)
-
-			By("verifying the webhook injected validation and added its finalizer")
-			Eventually(ctx, func(g Gomega) {
-				output, err := kubectl(ctx, "", "get", "pod", podName, "-o", "json")
-				g.Expect(err).NotTo(HaveOccurred())
-				var pod corev1.Pod
-				g.Expect(json.Unmarshal([]byte(output), &pod)).To(Succeed())
-				g.Expect(utils.HasValidationContainer(&pod)).To(BeTrue())
-				g.Expect(pod.Finalizers).To(ContainElement(constants.ModelValidationFinalizer))
-			}, 30*time.Second, time.Second).Should(Succeed())
-
-			By("deleting the ModelValidation before its Pod")
-			_, err := kubectl(ctx, "", "delete", "modelvalidation", modelName, "--wait=true", "--timeout=30s")
-			Expect(err).NotTo(HaveOccurred())
+			createInjectedPodThenDeleteCR(ctx, "cleanup-after-cr-deletion", podName)
 
 			By("requesting Pod deletion while the referenced configuration is absent")
-			_, err = kubectl(ctx, "", "delete", "pod", podName, "--wait=false")
+			_, err := boundedKubectl(ctx, "", "delete", "pod", podName, "--wait=false")
 			Expect(err).NotTo(HaveOccurred())
 
 			By("waiting for the controller to remove the finalizer and the Pod to disappear")
 			Eventually(ctx, func(g Gomega) {
-				output, err := kubectl(ctx, "", "get", "pod", podName, "--ignore-not-found=true", "-o", "name")
+				output, err := boundedKubectl(ctx, "", "get", "pod", podName, "--ignore-not-found=true", "-o", "name")
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(strings.TrimSpace(output)).To(BeEmpty())
 			}, time.Minute, time.Second).Should(Succeed())
+		}, SpecTimeout(2*time.Minute))
+
+		It("should allow updates to an active injected pod after its ModelValidation is deleted", func(ctx SpecContext) {
+			const podName = "update-after-cr-deletion-pod"
+			createInjectedPodThenDeleteCR(ctx, "update-after-cr-deletion", podName)
+
+			By("updating the non-terminating Pod while the referenced configuration is absent")
+			_, err := boundedKubectl(ctx, "", "label", "pod", podName, "e2e-update=after-cr-deletion")
+			Expect(err).NotTo(HaveOccurred())
+
+			By("verifying the update was persisted")
+			output, err := boundedKubectl(ctx, "", "get", "pod", podName,
+				"-o", "jsonpath={.metadata.labels.e2e-update}")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strings.TrimSpace(output)).To(Equal("after-cr-deletion"))
 		}, SpecTimeout(2*time.Minute))
 
 		It("should fail validation with invalid signature (current test model)", func() {

@@ -21,145 +21,105 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sigstore/model-validation-operator/api/v1alpha1"
 	"github.com/sigstore/model-validation-operator/internal/constants"
+	"github.com/sigstore/model-validation-operator/internal/testutil"
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
-func TestTerminatingPodCleanupAdmission(t *testing.T) {
+func TestInjectedPodUpdateAdmission(t *testing.T) {
+	const namespace = "cleanup-test"
+	const modelName = "cleanup-model"
+
 	for _, test := range []struct {
-		name            string
-		operation       admissionv1.Operation
-		oldTerminating  bool
-		newTerminating  bool
-		uninjected      bool
-		differentUID    bool
-		emptyUIDs       bool
-		shorterDeletion bool
-		missingOld      bool
-		malformedNew    bool
-		malformedOld    bool
-		withCR          bool
-		allowed         bool
+		name        string
+		operation   admissionv1.Operation
+		container   string
+		terminating bool
+		withCR      bool
+		allowed     bool
 	}{
-		{name: "remove finalizer after CR deletion", operation: admissionv1.Update,
-			oldTerminating: true, newTerminating: true, allowed: true},
-		{name: "do not inject a terminating uninjected pod", operation: admissionv1.Update,
-			oldTerminating: true, newTerminating: true, uninjected: true, allowed: true},
-		{name: "shorter deletion grace period remains allowed", operation: admissionv1.Update,
-			oldTerminating: true, newTerminating: true, shorterDeletion: true, allowed: true},
-		{name: "active create still requires CR", operation: admissionv1.Create},
-		{name: "active injected update still requires CR", operation: admissionv1.Update},
-		{name: "create cannot bypass CR lookup with deletion timestamp", operation: admissionv1.Create,
-			newTerminating: true},
-		{name: "create cannot use old object to bypass CR lookup", operation: admissionv1.Create,
-			oldTerminating: true, newTerminating: true},
-		{name: "new deletion timestamp cannot bypass CR lookup", operation: admissionv1.Update,
-			newTerminating: true},
-		{name: "different UID cannot bypass CR lookup", operation: admissionv1.Update,
-			oldTerminating: true, newTerminating: true, differentUID: true},
-		{name: "empty UIDs cannot bypass CR lookup", operation: admissionv1.Update,
-			oldTerminating: true, newTerminating: true, emptyUIDs: true},
-		{name: "removed deletion timestamp cannot bypass CR lookup", operation: admissionv1.Update,
-			oldTerminating: true},
-		{name: "missing old pod is rejected", operation: admissionv1.Update,
-			newTerminating: true, missingOld: true, withCR: true},
-		{name: "malformed new pod is rejected", operation: admissionv1.Update,
-			oldTerminating: true, newTerminating: true, malformedNew: true, withCR: true},
-		{name: "malformed old pod is rejected", operation: admissionv1.Update,
-			newTerminating: true, malformedOld: true, withCR: true},
-		{name: "normal injected update with existing CR remains allowed", operation: admissionv1.Update,
-			withCR: true, allowed: true},
+		{name: "remove finalizer from terminating pod after CR deletion", operation: admissionv1.Update,
+			container: constants.ModelValidationInitContainerName, terminating: true, allowed: true},
+		{name: "update running pod after CR deletion", operation: admissionv1.Update,
+			container: constants.ModelValidationInitContainerName, allowed: true},
+		{name: "update legacy sidecar pod after CR deletion", operation: admissionv1.Update,
+			container: constants.ModelValidationSidecarContainerName, allowed: true},
+		{name: "update injected pod with existing CR", operation: admissionv1.Update,
+			container: constants.ModelValidationInitContainerName, withCR: true, allowed: true},
+		{name: "update uninjected pod still requires CR", operation: admissionv1.Update},
+		{name: "create still requires CR", operation: admissionv1.Create},
+		{name: "create with validation container name still requires CR", operation: admissionv1.Create,
+			container: constants.ModelValidationInitContainerName},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			scheme := runtime.NewScheme()
-			if err := corev1.AddToScheme(scheme); err != nil {
-				t.Fatal(err)
-			}
-			if err := v1alpha1.AddToScheme(scheme); err != nil {
-				t.Fatal(err)
-			}
-			const namespace = "cleanup-test"
-			const modelName = "cleanup-model"
 			objects := []client.Object{&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}}
 			if test.withCR {
-				objects = append(objects, &v1alpha1.ModelValidation{
-					ObjectMeta: metav1.ObjectMeta{Name: modelName, Namespace: namespace},
-				})
+				objects = append(objects, testutil.CreateTestModelValidation(testutil.TestModelValidationOptions{
+					Name: modelName, Namespace: namespace,
+				}))
 			}
-			handler := NewPodInterceptor(fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build(),
-				admission.NewDecoder(scheme), true)
-			oldPod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "cleanup-pod", Namespace: namespace, UID: "original-pod",
-					Labels:     map[string]string{constants.ModelValidationLabel: modelName},
-					Finalizers: []string{constants.ModelValidationFinalizer},
-				},
-				Spec: corev1.PodSpec{
-					Containers: []corev1.Container{{Name: "workload", Image: "busybox"}},
-					InitContainers: []corev1.Container{{Name: constants.ModelValidationInitContainerName,
-						Image: "validation-agent"}},
-				},
+			c := testutil.SetupFakeClientWithObjects(objects...)
+			handler := NewPodInterceptor(c, admission.NewDecoder(c.Scheme()), true)
+
+			opts := testutil.TestPodOptions{
+				Name:       "cleanup-pod",
+				Namespace:  namespace,
+				Labels:     map[string]string{constants.ModelValidationLabel: modelName},
+				Finalizers: []string{constants.ModelValidationFinalizer},
 			}
-			if test.uninjected {
-				oldPod.Spec.InitContainers = nil
+			if test.terminating {
+				opts.DeletionTimestamp = &metav1.Time{Time: time.Unix(1_700_000_000, 0)}
 			}
-			deletionTime := metav1.NewTime(time.Unix(1_700_000_000, 0))
-			if test.oldTerminating {
-				oldPod.DeletionTimestamp = &deletionTime
+			oldPod := testutil.CreateTestPod(opts)
+			switch test.container {
+			case constants.ModelValidationInitContainerName:
+				oldPod.Spec.InitContainers = []corev1.Container{{Name: test.container, Image: "validation-agent"}}
+			case constants.ModelValidationSidecarContainerName:
+				oldPod.Spec.Containers = append(oldPod.Spec.Containers,
+					corev1.Container{Name: test.container, Image: "validation-agent"})
 			}
 			pod := oldPod.DeepCopy()
 			pod.Finalizers = nil
-			pod.DeletionTimestamp = nil
-			if test.newTerminating {
-				pod.DeletionTimestamp = &deletionTime
-			}
-			if test.shorterDeletion {
-				shorterTime := metav1.NewTime(deletionTime.Add(-time.Second))
-				pod.DeletionTimestamp = &shorterTime
-			}
-			if test.emptyUIDs {
-				oldPod.UID, pod.UID = "", ""
-			}
-			if test.differentUID {
-				pod.UID = "different-pod"
-			}
-			oldBody, err := json.Marshal(oldPod)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if test.missingOld {
-				oldBody = nil
-			}
-			if test.malformedOld {
-				oldBody = []byte(`{"invalid`)
-			}
-			body, err := json.Marshal(pod)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if test.malformedNew {
-				body = []byte(`{"invalid`)
-			}
-			response := handler.Handle(context.Background(), admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+
+			req := admissionv1.AdmissionRequest{
 				UID: "admission-request", Namespace: namespace, Operation: test.operation,
-				Object: runtime.RawExtension{Raw: body}, OldObject: runtime.RawExtension{Raw: oldBody},
-			}})
+				Object: runtime.RawExtension{Raw: mustMarshal(t, pod)},
+			}
+			if test.operation == admissionv1.Update {
+				req.OldObject = runtime.RawExtension{Raw: mustMarshal(t, oldPod)}
+			}
+			response := handler.Handle(context.Background(), admission.Request{AdmissionRequest: req})
+
 			if response.Allowed != test.allowed {
 				t.Fatalf("allowed = %t, want %t; result: %+v", response.Allowed, test.allowed, response.Result)
 			}
 			if len(response.Patches) != 0 {
-				t.Fatalf("unexpected mutation of cleanup/existing injected pod: %+v", response.Patches)
+				t.Fatalf("unexpected mutation: %+v", response.Patches)
 			}
 			if !test.allowed && (response.Result == nil || response.Result.Code != http.StatusBadRequest) {
-				t.Fatalf("expected bad request for missing CR or invalid Pod data, got %+v", response.Result)
+				t.Fatalf("expected bad request for missing CR, got %+v", response.Result)
+			}
+			wantResult := "error"
+			if test.allowed {
+				wantResult = "skipped"
+			}
+			if got := webhookResult(response); got != wantResult {
+				t.Fatalf("webhook metric result = %q, want %q", got, wantResult)
 			}
 		})
 	}
+}
+
+func mustMarshal(t *testing.T, obj any) []byte {
+	t.Helper()
+	data, err := json.Marshal(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
