@@ -1,3 +1,5 @@
+//go:build integration || ha
+
 // Copyright 2025 The Sigstore Authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -118,7 +120,7 @@ var _ = AfterSuite(func() {
 	}
 	if err := utils.KubectlDelete(curlPodTemplate, &utils.KubectlDeleteOptions{
 		IgnoreNotFound: true,
-		Timeout:        "30s",
+		Timeout:        "60s",
 		TemplateData:   cleanupTemplateData,
 	}); err != nil {
 		_, _ = fmt.Fprintf(GinkgoWriter, "Failed to cleanup metrics pod: %s\n", err)
