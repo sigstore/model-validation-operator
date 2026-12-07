@@ -1,0 +1,66 @@
+name: Security Scan
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          # Binary mode: source mode panics on Go 1.27 code (govulncheck's
+          # bundled x/tools SSA does not support it yet). Scanning the built
+          # binaries covers all packages from both modules, including
+          # pkg/tracing which is compiled into the manager.
+          go build -o /tmp/manager ./cmd
+          go build -o /tmp/validation-agent ./cmd/validation-agent
+          govulncheck -mode=binary /tmp/manager
+          govulncheck -mode=binary /tmp/validation-agent
+
+  image-scan:
+    name: Scan container image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build manager image
+        run: |
+          docker build \
+            -t scan-target:local \
+            --build-arg AGENT_IMG=ghcr.io/sigstore/model-validation-agent:v1.0.0 \
+            -f Dockerfile .
+
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: scan-target:local
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: scan-target:local
+          format: spdx-json
+          artifact-name: sbom-manager-image.spdx.json
