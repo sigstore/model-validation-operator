@@ -14,7 +14,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
@@ -99,5 +101,24 @@ func (r *PodReconciler) Reconcile(ctx context.Context, req ctrl.Request) (result
 func (r *PodReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1.Pod{}).
+		WithEventFilter(labeledPodPredicates()).
 		Complete(r)
+}
+
+// labeledPodPredicates filters pod events to those carrying the ModelValidation
+// label, so the reconciler is not triggered by unrelated pods in the cluster.
+// Updates are also admitted when the label was removed, so the reconciler can
+// clean up finalizers and tracker state on formerly labeled pods.
+// Note: this reduces reconcile churn but not informer cache memory, which still
+// holds all pods cluster-wide.
+func labeledPodPredicates() predicate.Predicate {
+	hasLabel := func(obj client.Object) bool {
+		return obj.GetLabels()[constants.ModelValidationLabel] != ""
+	}
+	return predicate.Funcs{
+		CreateFunc:  func(e event.CreateEvent) bool { return hasLabel(e.Object) },
+		UpdateFunc:  func(e event.UpdateEvent) bool { return hasLabel(e.ObjectNew) || hasLabel(e.ObjectOld) },
+		DeleteFunc:  func(e event.DeleteEvent) bool { return hasLabel(e.Object) },
+		GenericFunc: func(e event.GenericEvent) bool { return hasLabel(e.Object) },
+	}
 }

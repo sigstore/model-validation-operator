@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 )
 
 var _ = Describe("PodReconciler", func() {
@@ -216,4 +217,54 @@ var _ = Describe("PodReconciler", func() {
 			Expect(removeByNameCalls[0].Namespace).To(Equal("default"))
 		})
 	})
+})
+
+var _ = Describe("labeledPodPredicates", func() {
+	labeledPod := testutil.CreateTestPod(testutil.TestPodOptions{
+		Name:      "labeled-pod",
+		Namespace: "default",
+		Labels:    map[string]string{constants.ModelValidationLabel: "some-mv"},
+	})
+	unlabeledPod := testutil.CreateTestPod(testutil.TestPodOptions{
+		Name:      "unlabeled-pod",
+		Namespace: "default",
+	})
+
+	predicates := labeledPodPredicates()
+
+	DescribeTable("filtering pod events by ModelValidation label",
+		func(admitted bool, act func() bool) {
+			Expect(act()).To(Equal(admitted))
+		},
+		Entry("create of labeled pod is admitted", true, func() bool {
+			return predicates.Create(event.CreateEvent{Object: labeledPod})
+		}),
+		Entry("create of unlabeled pod is dropped", false, func() bool {
+			return predicates.Create(event.CreateEvent{Object: unlabeledPod})
+		}),
+		Entry("update of labeled pod is admitted", true, func() bool {
+			return predicates.Update(event.UpdateEvent{ObjectOld: labeledPod, ObjectNew: labeledPod})
+		}),
+		Entry("update removing the label is admitted for cleanup", true, func() bool {
+			return predicates.Update(event.UpdateEvent{ObjectOld: labeledPod, ObjectNew: unlabeledPod})
+		}),
+		Entry("update adding the label is admitted", true, func() bool {
+			return predicates.Update(event.UpdateEvent{ObjectOld: unlabeledPod, ObjectNew: labeledPod})
+		}),
+		Entry("update of unlabeled pod is dropped", false, func() bool {
+			return predicates.Update(event.UpdateEvent{ObjectOld: unlabeledPod, ObjectNew: unlabeledPod})
+		}),
+		Entry("delete of labeled pod is admitted", true, func() bool {
+			return predicates.Delete(event.DeleteEvent{Object: labeledPod})
+		}),
+		Entry("delete of unlabeled pod is dropped", false, func() bool {
+			return predicates.Delete(event.DeleteEvent{Object: unlabeledPod})
+		}),
+		Entry("generic event for labeled pod is admitted", true, func() bool {
+			return predicates.Generic(event.GenericEvent{Object: labeledPod})
+		}),
+		Entry("generic event for unlabeled pod is dropped", false, func() bool {
+			return predicates.Generic(event.GenericEvent{Object: unlabeledPod})
+		}),
+	)
 })
