@@ -15,7 +15,6 @@
 package e2e
 
 import (
-	"os/exec"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive
@@ -44,14 +43,13 @@ func deployPKIValidation(modelName, podName, caPath string) {
 	GinkgoHelper()
 	crData := utils.CRTemplateData{ModelName: modelName, Namespace: webhookTestNamespace, KeyPath: caPath}
 	podData := pkiPodData(podName, modelName)
-	// Delete the pod before its ModelValidation so the webhook can still resolve it.
-	DeferCleanup(func() {
-		Expect(utils.KubectlDelete(podTemplate, &utils.KubectlDeleteOptions{
-			TemplateData: podData, IgnoreNotFound: true, Timeout: pkiCleanupTimeout,
-		})).To(Succeed())
-		Expect(utils.KubectlDelete(modelValidationPKITemplate, &utils.KubectlDeleteOptions{
-			TemplateData: crData, IgnoreNotFound: true, Timeout: pkiCleanupTimeout,
-		})).To(Succeed())
+	// Cleanups run in reverse registration order, so the pod is deleted before its
+	// ModelValidation; each is attempted and reports its own error independently.
+	DeferCleanup(utils.KubectlDelete, modelValidationPKITemplate, &utils.KubectlDeleteOptions{
+		TemplateData: crData, IgnoreNotFound: true, Timeout: pkiCleanupTimeout,
+	})
+	DeferCleanup(utils.KubectlDelete, podTemplate, &utils.KubectlDeleteOptions{
+		TemplateData: podData, IgnoreNotFound: true, Timeout: pkiCleanupTimeout,
 	})
 
 	By("deploying a ModelValidation CR with PKI configuration")
@@ -76,47 +74,15 @@ var _ = Describe("ModelValidation PKI Scenarios", func() {
 		podName := "pki-trusted-pod"
 		deployPKIValidation("pki-trusted-model", podName, "/fixtures/pki/root-ca.pem")
 
-		By("verifying the init container succeeds and pod reaches Running state")
-		Eventually(func(g Gomega) {
-			var pod corev1.Pod
-			g.Expect(utils.KubectlGetJSON("pod", podName, webhookTestNamespace, &pod)).To(Succeed())
-			g.Expect(pod.Status.Phase).To(Equal(corev1.PodRunning))
-			g.Expect(pod.Status.InitContainerStatuses).ToNot(BeEmpty())
-			initStatus := pod.Status.InitContainerStatuses[0]
-			g.Expect(initStatus.State.Terminated).NotTo(BeNil())
-			g.Expect(initStatus.State.Terminated.ExitCode).To(Equal(int32(0)))
-		}, 90*time.Second, 5*time.Second).Should(Succeed())
-
-		By("verifying the init container logs show successful validation")
-		Eventually(func(g Gomega) {
-			output, err := utils.Run(exec.Command("kubectl", "logs", podName, "-n", webhookTestNamespace,
-				"-c", constants.ModelValidationInitContainerName))
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(output).To(ContainSubstring("Verification succeeded"))
-		}, 30*time.Second, 5*time.Second).Should(Succeed())
+		expectValidationResult(podName, corev1.PodRunning,
+			Equal(int32(0)), "Verification succeeded", 90*time.Second)
 	})
 
 	It("should reject the model when only an unrelated CA is trusted", func() {
 		podName := "pki-untrusted-pod"
 		deployPKIValidation("pki-untrusted-model", podName, "/fixtures/pki/untrusted-ca.pem")
 
-		By("verifying the init container fails and pod does not start")
-		Eventually(func(g Gomega) {
-			var pod corev1.Pod
-			g.Expect(utils.KubectlGetJSON("pod", podName, webhookTestNamespace, &pod)).To(Succeed())
-			g.Expect(pod.Status.Phase).To(Equal(corev1.PodFailed))
-			g.Expect(pod.Status.InitContainerStatuses).ToNot(BeEmpty())
-			initStatus := pod.Status.InitContainerStatuses[0]
-			g.Expect(initStatus.State.Terminated).NotTo(BeNil())
-			g.Expect(initStatus.State.Terminated.ExitCode).NotTo(BeZero())
-		}, 90*time.Second, 5*time.Second).Should(Succeed())
-
-		By("verifying the init container logs show the CA was not trusted")
-		Eventually(func(g Gomega) {
-			output, err := utils.Run(exec.Command("kubectl", "logs", podName, "-n", webhookTestNamespace,
-				"-c", constants.ModelValidationInitContainerName))
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(output).To(ContainSubstring("unknown authority"))
-		}, 30*time.Second, 5*time.Second).Should(Succeed())
+		expectValidationResult(podName, corev1.PodFailed,
+			Not(BeZero()), "unknown authority", 90*time.Second)
 	})
 })

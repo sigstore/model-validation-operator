@@ -22,6 +22,7 @@ spec:
         - sh
         - -c
         - |
+          set -e
           echo "Setting up model data on node $NODE_NAME..."
           mkdir -p /host-data /host-keys /host-fixtures
           cp -r /data/* /host-data/
