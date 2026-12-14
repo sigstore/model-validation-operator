@@ -157,6 +157,26 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 lint-config: golangci-lint ## Verify golangci-lint linter configuration
 	$(GOLANGCI_LINT) config verify
 
+# CRD_COMPAT_BASE is the Git revision whose CRDs must remain compatible.
+# Pass a release tag or pull request base to select the baseline.
+CRD_COMPAT_BASE ?= origin/main
+
+.PHONY: crd-compat
+crd-compat: manifests crdify ## Fail on breaking CRD changes compared to CRD_COMPAT_BASE.
+	@set -eu; \
+	base=$$(git rev-parse --verify "$(CRD_COMPAT_BASE)^{commit}"); \
+	crds=$$(git ls-tree --name-only "$$base" config/crd/bases/); \
+	if [ -z "$$crds" ]; then echo "No CRDs found in config/crd/bases at $(CRD_COMPAT_BASE)"; exit 1; fi; \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	failed=0; \
+	for crd in $$crds; do \
+		if [ ! -f "$$crd" ]; then echo "ERROR: $$crd was removed"; failed=1; continue; fi; \
+		echo "Checking $$crd against $(CRD_COMPAT_BASE)"; \
+		git show "$$base:$$crd" > "$$tmp/base.yaml"; \
+		$(CRDIFY) --config crdify.yaml "file://$$tmp/base.yaml" "file://$$crd" || failed=1; \
+	done; \
+	exit $$failed
+
 ##@ Build
 
 .PHONY: build
@@ -293,6 +313,7 @@ CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 PROMTOOL ?= $(LOCALBIN)/promtool
+CRDIFY ?= $(LOCALBIN)/crdify
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.7.0
@@ -301,6 +322,7 @@ ENVTEST_VERSION ?= $(shell go list -m -f "{{ .Version }}" sigs.k8s.io/controller
 #ENVTEST_K8S_VERSION is the version of Kubernetes to use for setting up ENVTEST binaries (i.e. 1.31)
 ENVTEST_K8S_VERSION ?= $(shell go list -m -f "{{ .Version }}" k8s.io/api | awk -F'[v.]' '{printf "1.%d", $$3}')
 GOLANGCI_LINT_VERSION ?= v2.4.0
+CRDIFY_VERSION ?= v0.6.0
 # promtool ships only as part of the Prometheus release archive. It cannot be
 # installed with `go install` because prometheus/prometheus carries replace
 # directives, so it is fetched from the release tarball instead.
@@ -347,6 +369,11 @@ $(ENVTEST): $(LOCALBIN)
 golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary.
 $(GOLANGCI_LINT): $(LOCALBIN)
 	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION))
+
+.PHONY: crdify
+crdify: $(CRDIFY) ## Download crdify locally if necessary.
+$(CRDIFY): $(LOCALBIN)
+	$(call go-install-tool,$(CRDIFY),sigs.k8s.io/crdify,$(CRDIFY_VERSION))
 
 # go-install-tool will 'go install' any package with custom target and name of binary, if it doesn't exist
 # $1 - target path with name of binary

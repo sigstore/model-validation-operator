@@ -1,0 +1,12 @@
+# Based on the OLM v1 CRD upgrade safety preflight defaults, except that
+# description changes are reported as warnings instead of being ignored.
+# Reference: https://github.com/operator-framework/operator-controller/blob/main/internal/operator-controller/rukpak/preflights/crdupgradesafety/crdupgradesafety.go
+conversion: Ignore
+unhandledEnforcement: Error
+validations:
+  - name: description
+    enforcement: Warn
+  - name: enum
+    enforcement: Error
+    configuration:
+      additionPolicy: Allow
