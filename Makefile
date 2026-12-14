@@ -122,10 +122,15 @@ generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and
 .PHONY: fmt
 fmt: ## Run go fmt against code.
 	go fmt ./...
+	@# go fmt skips files excluded by build tags, so format the tagged E2E tests directly.
+	"$$(go env GOROOT)/bin/gofmt" -l -w test/e2e test/e2e-olm
 
 .PHONY: vet
 vet: ## Run go vet against code.
 	go vet ./...
+	@# The E2E tests are build-tagged: vet all partitions together, then each test/e2e partition on its own.
+	go vet -tags=$(E2E_TAGS),upgrade ./test/...
+	for tag in $$(echo "$(E2E_TAGS)" | tr ',' ' '); do go vet -tags=$$tag ./test/e2e/ || exit 1; done
 
 .PHONY: test
 test: manifests generate fmt vet setup-envtest test-tracing ## Run tests.
@@ -520,6 +525,8 @@ generate-manifests: manifests ## Generate manifests for all environments using g
 E2E_OPERATOR_NAMESPACE ?= model-validation-operator-system
 E2E_TEST_NAMESPACE ?= e2e-webhook-test-ns
 E2E_TEST_MODEL ?= model-validation-test-model:latest
+# Build tags selecting the test/e2e partitions; test/e2e-olm uses the upgrade tag.
+E2E_TAGS := integration,ha
 MODEL_TRANSPARENCY_IMG ?= ghcr.io/sigstore/model-transparency-cli:v1.0.1
 CERTMANAGER_VERSION ?= v1.18.2
 CERT_MANAGER_YAML ?= https://github.com/cert-manager/cert-manager/releases/download/$(CERTMANAGER_VERSION)/cert-manager.yaml
@@ -658,22 +665,40 @@ e2e-teardown: e2e-cleanup-resources undeploy e2e-uninstall-certmanager
 # run e2e tests
 
 .PHONY: test-e2e
-test-e2e: manifests generate fmt vet ## Run the e2e tests, no setup and teardown.  Expects the operator to be deployed.
-	@echo "Running e2e tests (assumes infrastructure is already set up)..."
-	go test ./test/e2e/ -v -ginkgo.v
+test-e2e: manifests generate fmt vet ## Run all E2E partitions. Set E2E_UPGRADE_KUBECONFIG to a separate prepared OLM cluster.
+	@if [ ! -r "$(E2E_UPGRADE_KUBECONFIG)" ]; then \
+		echo "Set E2E_UPGRADE_KUBECONFIG to a readable kubeconfig for a separate OLM test cluster." >&2; \
+		exit 1; \
+	fi
+	@cluster_uid=$$(kubectl get namespace kube-system -o jsonpath='{.metadata.uid}') && \
+		upgrade_uid=$$(KUBECONFIG="$(E2E_UPGRADE_KUBECONFIG)" kubectl get namespace kube-system -o jsonpath='{.metadata.uid}') && \
+		if [ -z "$$cluster_uid" ] || [ -z "$$upgrade_uid" ] || [ "$$cluster_uid" = "$$upgrade_uid" ]; then \
+			echo "The integration/HA and OLM upgrade suites require different clusters." >&2; \
+			exit 1; \
+		fi
+	go test -tags=$(E2E_TAGS) ./test/e2e/ -v -ginkgo.v
+	$(MAKE) test-e2e-upgrade KUBECONFIG="$(E2E_UPGRADE_KUBECONFIG)"
+
+.PHONY: test-e2e-integration
+test-e2e-integration: manifests generate fmt vet ## Run the integration e2e tests.  Expects the operator to be deployed.
+	go test -tags=integration ./test/e2e/ -v -ginkgo.v
+
+.PHONY: test-e2e-ha
+test-e2e-ha: manifests generate fmt vet ## Run the high availability e2e tests.  Expects the operator to be deployed.
+	go test -tags=ha ./test/e2e/ -v -ginkgo.v
 
 .PHONY: test-e2e-full
 test-e2e-full: manifests generate fmt vet e2e-setup ## Run e2e tests with setup and teardown
 	@echo "Running e2e tests with full infrastructure setup..."
-	go test ./test/e2e/ -v -ginkgo.v; \
+	go test -tags=$(E2E_TAGS) ./test/e2e/ -v -ginkgo.v; \
 	TEST_RESULT=$$?; \
 	$(MAKE) e2e-teardown; \
 	exit $$TEST_RESULT
 
 .PHONY: test-e2e-ci
-test-e2e-ci: manifests generate fmt vet e2e-setup ## Run the e2e tests, with setup.  No teardown as the CI workflow will throw away kind
+test-e2e-ci: manifests generate fmt vet e2e-setup ## Run the integration e2e tests, with setup.  No teardown as the CI workflow will throw away kind
 	@echo "Running e2e tests with infrastructure setup for CI..."
-	go test ./test/e2e/ -v -ginkgo.v
+	go test -tags=integration ./test/e2e/ -v -ginkgo.v
 
 ##@ OLM E2E Test Infrastructure
 
@@ -704,5 +729,8 @@ e2e-olm-teardown: ## Tear down OLM e2e test environment
 .PHONY: test-e2e-olm
 test-e2e-olm: manifests generate fmt vet ## Run OLM upgrade e2e tests
 	@echo "Running OLM upgrade e2e tests..."
-	go test ./test/e2e-olm/ -v -ginkgo.v -timeout 20m
+	go test -tags=upgrade ./test/e2e-olm/ -v -ginkgo.v -timeout 20m
+
+.PHONY: test-e2e-upgrade
+test-e2e-upgrade: test-e2e-olm ## Run the OLM upgrade e2e tests (alias for test-e2e-olm)
 
