@@ -56,13 +56,21 @@ type PodTemplateData struct {
 type VolumeMount struct {
 	Name      string
 	MountPath string
+	SubPath   string
 	ReadOnly  bool
 }
 
 // Volume represents a volume configuration
 type Volume struct {
-	Name     string
-	HostPath *HostPathVolume
+	Name      string
+	HostPath  *HostPathVolume
+	ConfigMap *ConfigMapVolume
+}
+
+// ConfigMapVolume represents a configmap volume configuration
+type ConfigMapVolume struct {
+	Name  string
+	Items []corev1.KeyToPath
 }
 
 // HostPathVolume represents a host path volume configuration
@@ -321,6 +329,55 @@ func DefaultPodData(podName, namespace, modelName, testBatch string) PodTemplate
 	}
 
 	return data
+}
+
+const (
+	// ModelFixtureConfigMapName is the name of the ConfigMap holding the signed test model and keys
+	ModelFixtureConfigMapName = "e2e-model-fixture"
+
+	// ModelFixtureDir is the directory, relative to the project root, of the signed test model fixture
+	ModelFixtureDir = "test/e2e/testdata/model-fixture"
+)
+
+// FixturePodData mounts the signed fixture as directories so the webhook can
+// copy both mounts to the validation agent. A directory subPath exposes the
+// projected files without the symlinks Kubernetes creates at the volume root.
+func FixturePodData(podName, namespace, modelName, testBatch string) PodTemplateData {
+	const volumeName = "model-fixture"
+	return PodTemplateData{
+		PodName:   podName,
+		Namespace: namespace,
+		ModelName: modelName,
+		TestBatch: testBatch,
+		VolumeMounts: []VolumeMount{
+			{Name: volumeName, MountPath: "/data", SubPath: "model", ReadOnly: true},
+			{Name: volumeName, MountPath: "/keys", SubPath: "keys", ReadOnly: true},
+		},
+		Volumes: []Volume{{
+			Name: volumeName,
+			ConfigMap: &ConfigMapVolume{
+				Name: ModelFixtureConfigMapName,
+				Items: []corev1.KeyToPath{
+					{Key: "config.json", Path: "model/config.json"},
+					{Key: "weights.bin", Path: "model/weights.bin"},
+					{Key: "model.sig", Path: "model/model.sig"},
+					{Key: "test_public_key.pub", Path: "keys/test_public_key.pub"},
+					{Key: "test_invalid_public_key.pub", Path: "keys/test_invalid_public_key.pub"},
+				},
+			},
+		}},
+	}
+}
+
+// CreateModelFixtureConfigMap creates or updates the signed fixture in the suite's namespace.
+func CreateModelFixtureConfigMap(namespace string) error {
+	manifest, err := Run(exec.Command("kubectl", "create", "configmap", ModelFixtureConfigMapName,
+		"-n", namespace, "--dry-run=client", "-o", "yaml",
+		"--from-file="+ModelFixtureDir+"/model", "--from-file="+ModelFixtureDir+"/keys"))
+	if err != nil {
+		return err
+	}
+	return KubectlApply([]byte(manifest), nil)
 }
 
 // GetMetricsOutput retrieves fresh metrics by executing curl in the persistent pod
