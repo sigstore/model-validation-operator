@@ -38,7 +38,7 @@ const (
 
 // defaultLegacyPodData creates a standard pod configuration for legacy sidecar tests
 func defaultLegacyPodData(podName, namespace, modelName string) utils.PodTemplateData {
-	return utils.DefaultPodData(podName, namespace, modelName, "legacy-sidecar")
+	return utils.FixturePodData(podName, namespace, modelName, "legacy-sidecar")
 }
 
 var _ = Describe("Legacy Sidecar Continuous Validation", Ordered, func() {

@@ -89,7 +89,7 @@ spec:
 			Expect(pod.Spec.InitContainers).To(BeEmpty())
 
 			By("deploying a pod with the model validation label and signed model volume")
-			err = utils.KubectlApply(podTemplate, utils.DefaultPodData(
+			err = utils.KubectlApply(podTemplate, utils.FixturePodData(
 				watchFilterLabeledPodName, webhookTestNamespace, watchFilterModelName, "watchfilter"))
 			Expect(err).NotTo(HaveOccurred(), "Failed to apply labeled pod")
 
@@ -111,7 +111,7 @@ spec:
 			_ = utils.KubectlDelete(podTemplate, &utils.KubectlDeleteOptions{
 				Timeout:        "30s",
 				IgnoreNotFound: true,
-				TemplateData: utils.DefaultPodData(
+				TemplateData: utils.FixturePodData(
 					watchFilterLabeledPodName, webhookTestNamespace, watchFilterModelName, "watchfilter"),
 			})
 			_ = utils.KubectlDelete(modelValidationTemplate, &utils.KubectlDeleteOptions{

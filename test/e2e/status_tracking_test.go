@@ -36,7 +36,7 @@ const statusTestModelName = "status-test-model"
 
 // defaultStatusPodData creates a standard status test pod configuration
 func defaultStatusPodData(podName string) utils.PodTemplateData {
-	return utils.DefaultPodData(podName, webhookTestNamespace, statusTestModelName, "status")
+	return utils.FixturePodData(podName, webhookTestNamespace, statusTestModelName, "status")
 }
 
 var _ = Describe("ModelValidation Status Tracking", Ordered, func() {
