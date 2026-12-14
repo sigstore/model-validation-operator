@@ -1,3 +1,5 @@
+//go:build integration || ha
+
 // Copyright 2025 The Sigstore Authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -39,6 +41,9 @@ const (
 
 	// webhookTestNamespace is the namespace for webhook tests
 	webhookTestNamespace = "e2e-webhook-test-ns"
+
+	// curlMetricsPodName is the name of the pod used to access the metrics endpoint
+	curlMetricsPodName = "curl-metrics"
 )
 
 // TestE2E runs the end-to-end (e2e) test suite for the project. These tests execute in an isolated,
