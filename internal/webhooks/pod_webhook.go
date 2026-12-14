@@ -151,6 +151,7 @@ func (p *podInterceptor) Handle(ctx context.Context, req admission.Request) (res
 		logger.Info("Using legacy sidecar for continuous validation (native sidecars not supported)")
 	}
 
+	var env []corev1.EnvVar
 	if mv.Spec.Config.SigstoreConfig != nil {
 		const tufVolName = "sigstore-tuf-cache"
 		pp.Spec.Volumes = append(pp.Spec.Volumes, corev1.Volume{
@@ -160,15 +161,20 @@ func (p *podInterceptor) Handle(ctx context.Context, req admission.Request) (res
 			}},
 		})
 		vm = append(vm, corev1.VolumeMount{Name: tufVolName, MountPath: "/.sigstore"})
+		// sigstore-go caches TUF metadata in $HOME/.sigstore. HOME depends on the
+		// agent image and runtime user, so point it at the writable mount's parent.
+		env = append(env, corev1.EnvVar{Name: "HOME", Value: "/"})
 	}
 
 	container := buildValidationContainer(mv, args, vm, pp, tc, p.nativeSidecarSupport)
+	container.Env = append(container.Env, env...)
 	pp.Spec.InitContainers = append(pp.Spec.InitContainers, container)
 
 	// On pre-1.28 clusters with continuous validation, inject a traditional sidecar
 	// container alongside the init container for periodic re-validation.
 	if useLegacySidecar {
 		sidecar := buildLegacySidecarContainer(mv, args, vm, pp)
+		sidecar.Env = append(sidecar.Env, env...)
 		pp.Spec.Containers = append(pp.Spec.Containers, sidecar)
 	}
 
