@@ -524,6 +524,10 @@ MODEL_TRANSPARENCY_IMG ?= ghcr.io/sigstore/model-transparency-cli:v1.0.1
 CERTMANAGER_VERSION ?= v1.18.2
 CERT_MANAGER_YAML ?= https://github.com/cert-manager/cert-manager/releases/download/$(CERTMANAGER_VERSION)/cert-manager.yaml
 KIND_CLUSTER ?= kind
+E2E_COVERAGE_DIR ?= e2e-coverage-data
+# Keep the Coverport collector CLI in step with the instrumentation library in go.mod.
+COVERPORT_VERSION ?= $(shell go list -m -f "{{ .Version }}" github.com/konflux-ci/coverport/instrumentation/go)
+COVERPORT ?= $(LOCALBIN)/coverport-$(COVERPORT_VERSION)
 
 # Build and sign test model
 .PHONY: e2e-generate-test-keys
@@ -674,6 +678,28 @@ test-e2e-full: manifests generate fmt vet e2e-setup ## Run e2e tests with setup 
 test-e2e-ci: manifests generate fmt vet e2e-setup ## Run the e2e tests, with setup.  No teardown as the CI workflow will throw away kind
 	@echo "Running e2e tests with infrastructure setup for CI..."
 	go test ./test/e2e/ -v -ginkgo.v
+
+# E2E coverage: deploy the Dockerfile.coverage image (e.g. CONTAINER_FILE=Dockerfile.coverage make test-e2e-ci
+# with E2E_COLLECT_COVERAGE=true), then run collect-e2e-coverage. Each run adds counters to E2E_COVERAGE_DIR,
+# so remove it before starting a new local run.
+
+.PHONY: docker-build-coverage
+docker-build-coverage: ## Build a coverage-instrumented manager image for E2E tests.
+	$(MAKE) e2e-build-image CONTAINER_FILE=Dockerfile.coverage
+
+.PHONY: coverport
+coverport: $(COVERPORT) ## Download the Coverport CLI locally if necessary.
+$(COVERPORT): | $(LOCALBIN)
+	GOBIN=$(LOCALBIN) go install github.com/konflux-ci/coverport/cli@$(COVERPORT_VERSION)
+	mv $(LOCALBIN)/cli $(COVERPORT)
+
+.PHONY: collect-e2e-coverage
+collect-e2e-coverage: coverport ## Collect coverage from running coverage-instrumented manager pods into E2E_COVERAGE_DIR.
+	$(COVERPORT) collect \
+		--namespace=$(E2E_OPERATOR_NAMESPACE) \
+		--label-selector=control-plane=controller-manager \
+		--test-name=e2e \
+		--output=$(E2E_COVERAGE_DIR)
 
 ##@ OLM E2E Test Infrastructure
 
