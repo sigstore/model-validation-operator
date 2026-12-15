@@ -84,13 +84,17 @@ var _ = BeforeSuite(func() {
 		return nil
 	}, 1*time.Minute, 5*time.Second).Should(Succeed(), "Controller pod should be running")
 
+	By("creating the signed test model fixture ConfigMap")
+	err := utils.CreateModelFixtureConfigMap(webhookTestNamespace)
+	Expect(err).NotTo(HaveOccurred(), "Failed to create model fixture ConfigMap")
+
 	By("setting up persistent metrics pod")
 	templateData := utils.CurlPodTemplateData{
 		PodName:        curlMetricsPodName,
 		Namespace:      operatorNamespace,
 		ServiceAccount: utils.MetricsServiceAccountName,
 	}
-	err := utils.KubectlApply(curlPodTemplate, templateData)
+	err = utils.KubectlApply(curlPodTemplate, templateData)
 	Expect(err).NotTo(HaveOccurred(), "Failed to create persistent metrics pod")
 
 	err = utils.KubectlWait("pod", curlMetricsPodName, operatorNamespace, "condition=Ready", "30s")
@@ -107,6 +111,10 @@ var _ = AfterSuite(func() {
 	_, _ = utils.Run(cmd)
 
 	cmd = exec.Command("kubectl", "delete", "modelvalidations", "--all", "-n", webhookTestNamespace,
+		"--timeout=30s", "--ignore-not-found=true")
+	_, _ = utils.Run(cmd)
+
+	cmd = exec.Command("kubectl", "delete", "configmap", utils.ModelFixtureConfigMapName, "-n", webhookTestNamespace,
 		"--timeout=30s", "--ignore-not-found=true")
 	_, _ = utils.Run(cmd)
 
