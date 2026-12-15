@@ -1,0 +1,6 @@
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: model-validation-operator
+  namespace: model-validation-operator-system
+spec: {}
