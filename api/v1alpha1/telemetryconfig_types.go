@@ -90,7 +90,7 @@ type TelemetryConfigStatus struct {
 // validation agent containers via environment variables.
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:shortName=tc
+// +kubebuilder:resource:scope=Cluster,shortName=tc
 // +kubebuilder:printcolumn:name="Endpoint",type=string,JSONPath=`.spec.tracing.endpoint`
 // +kubebuilder:printcolumn:name="Sampler",type=string,JSONPath=`.spec.tracing.sampler`
 // +kubebuilder:printcolumn:name="Matched NS",type=integer,JSONPath=`.status.matchedNamespaceCount`
