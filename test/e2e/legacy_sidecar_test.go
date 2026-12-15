@@ -44,6 +44,9 @@ func defaultLegacyPodData(podName, namespace, modelName string) utils.PodTemplat
 var _ = Describe("Legacy Sidecar Continuous Validation", Ordered, func() {
 	Context("When operator is running in legacy sidecar mode", func() {
 		BeforeAll(func() {
+			By("saving manager coverage before the rollout replaces the controller pod")
+			Expect(utils.CollectE2ECoverage()).To(Succeed())
+
 			By("enabling force-legacy-sidecar on the operator deployment")
 			cmd := exec.Command("kubectl", "set", "env",
 				"deployment/model-validation-controller-manager",
@@ -94,6 +97,10 @@ var _ = Describe("Legacy Sidecar Continuous Validation", Ordered, func() {
 		})
 
 		AfterAll(func() {
+			By("saving manager coverage before the rollout replaces the controller pod")
+			// Check this last so a collection failure cannot leave the operator in legacy mode.
+			coverageErr := utils.CollectE2ECoverage()
+
 			By("removing force-legacy-sidecar from the operator deployment")
 			cmd := exec.Command("kubectl", "set", "env",
 				"deployment/model-validation-controller-manager",
@@ -149,6 +156,8 @@ spec:
 				return err
 			}, time.Minute, 2*time.Second).Should(Succeed(),
 				"pod admission webhook should respond after operator rollout")
+
+			Expect(coverageErr).NotTo(HaveOccurred(), "Failed to save manager coverage before the rollout")
 		})
 
 		It("should inject init container and sidecar for continuous validation", func() {
