@@ -17,6 +17,7 @@ package webhooks
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive
@@ -138,6 +139,34 @@ var _ = Describe("Pod webhook", func() {
 
 			By("Checking that finalizer was added")
 			Expect(found.Finalizers).To(ContainElement(constants.ModelValidationFinalizer))
+		})
+
+		It("Should point HOME at the writable Sigstore TUF cache", func() {
+			By("create labeled pod")
+			instance := testutil.CreateTestPod(testutil.TestPodOptions{
+				Name:      "tuf-cache-pod",
+				Namespace: Namespace,
+				Labels:    map[string]string{constants.ModelValidationLabel: Name},
+			})
+			Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+
+			found := &corev1.Pod{}
+			Eventually(ctx, func(ctx context.Context) []corev1.Container {
+				_ = k8sClient.Get(ctx, types.NamespacedName{Name: "tuf-cache-pod", Namespace: Namespace}, found)
+				return found.Spec.InitContainers
+			}, 5*time.Second).Should(HaveLen(1))
+
+			By("Checking that $HOME/.sigstore is the mounted emptyDir")
+			var home corev1.EnvVar
+			Expect(found.Spec.InitContainers[0].Env).To(ContainElement(HaveField("Name", "HOME"), &home))
+			Expect(found.Spec.InitContainers[0].VolumeMounts).To(ContainElement(And(
+				HaveField("Name", "sigstore-tuf-cache"),
+				HaveField("MountPath", filepath.Join(home.Value, ".sigstore")),
+			)))
+			Expect(found.Spec.Volumes).To(ContainElement(And(
+				HaveField("Name", "sigstore-tuf-cache"),
+				HaveField("VolumeSource.EmptyDir", Not(BeNil())),
+			)))
 		})
 
 		It("Should track pod in ModelValidation status", func() {
