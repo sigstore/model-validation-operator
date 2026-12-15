@@ -10,6 +10,18 @@ This project is a proof of concept based on the [sigstore/model-transperency-cli
     - Supports methods like [Sigstore](https://www.sigstore.dev/), pki or public key validation.
 - Continuous Validation: Optional periodic re-validation of models using Kubernetes native sidecars (requires Kubernetes 1.28+).
 
+### Breaking Changes
+
+`TelemetryConfig` is cluster-scoped as of this release, so only cluster admins can create it. This hardens the operator against CVE-2026-133354 (OLM v0 role aggregation), which let namespace tenants create namespaced `TelemetryConfig` objects that affected pods in other namespaces.
+
+CRD scope is immutable, so upgrading requires deleting the old CRD before installing the new release:
+
+```bash
+kubectl delete crd telemetryconfigs.ml.sigstore.dev
+```
+
+This also deletes all existing `TelemetryConfig` objects. Re-create them afterwards as cluster-scoped objects (remove `namespace` from their metadata). On OLM installs, the CSV replace fails until the old CRD is removed, so uninstall and reinstall the operator or delete the CRD manually first.
+
 ### Prerequisites
 
 - Kubernetes 1.29+ or OpenShift 4.16+ (Kubernetes 1.28+ for continuous validation)
