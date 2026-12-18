@@ -65,7 +65,7 @@ func findMatchingTelemetryConfig(
 		if tc.Spec.NamespaceSelector != nil {
 			sel, err := metav1.LabelSelectorAsSelector(tc.Spec.NamespaceSelector)
 			if err != nil {
-				logger.Error(err, "invalid namespaceSelector", "telemetryconfig", tc.Name, "namespace", tc.Namespace)
+				logger.Error(err, "invalid namespaceSelector", "telemetryconfig", tc.Name)
 				continue
 			}
 			if !sel.Matches(labels.Set(namespace.Labels)) {
@@ -77,7 +77,7 @@ func findMatchingTelemetryConfig(
 		if tc.Spec.Selector != nil {
 			sel, err := metav1.LabelSelectorAsSelector(tc.Spec.Selector)
 			if err != nil {
-				logger.Error(err, "invalid selector", "telemetryconfig", tc.Name, "namespace", tc.Namespace)
+				logger.Error(err, "invalid selector", "telemetryconfig", tc.Name)
 				continue
 			}
 			if !sel.Matches(labels.Set(mv.Labels)) {
@@ -94,27 +94,22 @@ func findMatchingTelemetryConfig(
 		return nil, nil
 	}
 
-	// Sort: most specific first, then same-namespace preferred, then alphabetical
-	targetNS := namespace.Name
+	// Sort: most specific first, then alphabetical
 	sort.Slice(candidates, func(i, j int) bool {
 		ci, cj := candidates[i], candidates[j]
 		if ci.specificity != cj.specificity {
 			return ci.specificity > cj.specificity
 		}
-		iSameNS := ci.tc.Namespace == targetNS
-		jSameNS := cj.tc.Namespace == targetNS
-		if iSameNS != jSameNS {
-			return iSameNS
-		}
-		iKey := ci.tc.Namespace + "/" + ci.tc.Name
-		jKey := cj.tc.Namespace + "/" + cj.tc.Name
+		// TelemetryConfig is cluster-scoped, so names are unique on
+		// their own and the tie-break needs no namespace.
+		iKey := ci.tc.Name
+		jKey := cj.tc.Name
 		return iKey < jKey
 	})
 
 	winner := candidates[0].tc
 	logger.Info("Matched TelemetryConfig",
 		"telemetryconfig", winner.Name,
-		"namespace", winner.Namespace,
 		"specificity", candidates[0].specificity,
 	)
 	return winner, nil
