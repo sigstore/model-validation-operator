@@ -100,8 +100,10 @@ func findMatchingTelemetryConfig(
 		if ci.specificity != cj.specificity {
 			return ci.specificity > cj.specificity
 		}
-		iKey := ci.tc.Namespace + "/" + ci.tc.Name
-		jKey := cj.tc.Namespace + "/" + cj.tc.Name
+		// TelemetryConfig is cluster-scoped, so names are unique on
+		// their own and the tie-break needs no namespace.
+		iKey := ci.tc.Name
+		jKey := cj.tc.Name
 		return iKey < jKey
 	})
 

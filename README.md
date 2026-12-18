@@ -12,7 +12,7 @@ This project is a proof of concept based on the [sigstore/model-transperency-cli
 
 ### Breaking Changes
 
-`TelemetryConfig` is cluster-scoped as of this release, so only cluster admins can create it. This hardens the operator against CVE-2026-133354 (OLM v0 role aggregation), which let namespace tenants create namespaced `TelemetryConfig` objects that affected pods in other namespaces.
+`TelemetryConfig` is cluster-scoped as of this release, so only cluster admins can create it. This hardens the operator against CVE-2026-133354 (OLM v0 role aggregation), which let namespace tenants create namespaced `TelemetryConfig` objects that affected pods in other namespaces. The namespaced `TelemetryConfig` has not shipped in any tagged release, so these migration steps only apply to installs running unreleased builds from `main`.
 
 CRD scope is immutable, so upgrading requires deleting the old CRD before installing the new release:
 

@@ -1,4 +1,4 @@
-// Copyright 2025 The Sigstore Authors.
+// Copyright 2026 The Sigstore Authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -26,6 +26,7 @@ import (
 	"github.com/sigstore/model-validation-operator/internal/constants"
 	"github.com/sigstore/model-validation-operator/internal/testutil"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
@@ -77,6 +78,13 @@ var _ = Describe("Telemetry injection", func() {
 				_ = k8sClient.Delete(ctx, &v1alpha1.TelemetryConfig{
 					ObjectMeta: metav1.ObjectMeta{Name: name},
 				})
+				// TelemetryConfigs are cluster-scoped, so a leftover from a
+				// failed test would keep matching pods in other tests'
+				// namespaces. Wait until it is actually gone.
+				Eventually(ctx, func(ctx context.Context) bool {
+					err := k8sClient.Get(ctx, types.NamespacedName{Name: name}, &v1alpha1.TelemetryConfig{})
+					return apierrors.IsNotFound(err)
+				}, 5*time.Second).Should(BeTrue())
 			}
 
 			By("Deleting the ModelValidation resource")
