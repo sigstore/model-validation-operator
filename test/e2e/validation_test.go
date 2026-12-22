@@ -36,7 +36,7 @@ const validationTestModelName = "validation-test-model"
 
 // defaultValidationPodData creates a standard validation test pod configuration
 func defaultValidationPodData(podName, namespace, modelName string) utils.PodTemplateData {
-	return utils.DefaultPodData(podName, namespace, modelName, "validation")
+	return utils.FixturePodData(podName, namespace, modelName, "validation")
 }
 
 var _ = Describe("ModelValidation Success/Failure Scenarios", Ordered, func() {
