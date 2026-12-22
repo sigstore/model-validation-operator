@@ -40,8 +40,6 @@ spec:
     spec:
       deployments: null
     strategy: ""
-  # Controllers watch cluster-wide resources, so only AllNamespaces matches the
-  # operator's actual scope. Enable OwnNamespace only if namespace scoping is added.
   installModes:
   - supported: false
     type: OwnNamespace

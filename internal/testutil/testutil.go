@@ -203,6 +203,9 @@ func SetupFakeClientWithObjects(objects ...client.Object) client.Client {
 			if _, ok := obj.(*v1alpha1.ModelValidation); ok {
 				builder = builder.WithStatusSubresource(obj)
 			}
+			if _, ok := obj.(*v1alpha1.TelemetryConfig); ok {
+				builder = builder.WithStatusSubresource(obj)
+			}
 		}
 	}
 

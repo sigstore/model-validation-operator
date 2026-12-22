@@ -2,6 +2,7 @@ apiVersion: operators.coreos.com/v1alpha1
 kind: ClusterServiceVersion
 metadata:
   annotations:
+    olm.skipRange: ">=0.1.1-0 <1.0.0"
     alm-examples: |-
       [
         {
@@ -51,8 +52,7 @@ metadata:
       ]
     capabilities: Seamless Upgrades
     containerImage: ghcr.io/sigstore/model-validation-operator:v1.0.0
-    createdAt: "2026-11-16T12:26:37Z"
-    olm.skipRange: ">=0.1.1-0 <1.0.0"
+    createdAt: "2026-12-17T00:01:57Z"
     operatorframework.io/suggested-namespace: model-validation-operator-system
     operatorframework.io/suggested-namespace-template: '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"model-validation-operator-system","labels":{"openshift.io/cluster-monitoring":"true"}}}'
     operators.operatorframework.io/builder: operator-sdk-v1.42.0

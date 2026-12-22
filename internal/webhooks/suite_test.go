@@ -52,6 +52,12 @@ var (
 	ctx           context.Context
 	cancel        context.CancelFunc
 	statusTracker tracker.StatusTracker
+
+	// cachedClient is the manager's informer-backed client. The webhook
+	// reads resources through it, so tests must synchronize on this client
+	// (not k8sClient, which goes straight to the API server) before
+	// creating or deleting resources the webhook depends on.
+	cachedClient client.Client
 )
 
 // findBinaryAssetsDirectory locates the kubernetes binaries directory
@@ -150,6 +156,7 @@ var _ = BeforeSuite(func() {
 
 	// Create a decoder for your webhook
 	decoder := admission.NewDecoder(scheme.Scheme)
+	cachedClient = mgr.GetClient()
 	statusTracker = tracker.NewStatusTracker(mgr.GetClient(), tracker.StatusTrackerConfig{
 		DebounceDuration:    50 * time.Millisecond, // Faster for tests
 		RetryBaseDelay:      10 * time.Millisecond, // Faster retries for tests
