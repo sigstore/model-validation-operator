@@ -2,8 +2,8 @@ apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 
 # This component enables automatic ServiceMonitor creation for Prometheus/OpenShift.
-# It adds the --enable-service-monitor flag and POD_NAMESPACE env var to the controller manager,
-# and grants RBAC for managing ServiceMonitor resources.
+# It adds the --enable-service-monitor flag and grants RBAC for managing ServiceMonitor resources.
+# The base Deployment already provides POD_NAMESPACE.
 patches:
 - target:
     kind: Deployment
@@ -12,13 +12,6 @@ patches:
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --enable-service-monitor
-    - op: add
-      path: /spec/template/spec/containers/0/env
-      value:
-        - name: POD_NAMESPACE
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.namespace
 
 resources:
 - servicemonitor_rbac.yaml
