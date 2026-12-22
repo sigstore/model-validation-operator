@@ -55,17 +55,28 @@ approval. Apply it to install MVO:
 oc apply -f subscription.yaml
 ```
 
-To require approval before each InstallPlan is applied, change this field in
-`subscription.yaml` before applying it:
+To review each InstallPlan before OLM applies it, use this Subscription instead
+of `subscription.yaml` (choose one approval strategy before installing):
 
 ```yaml
-installPlanApproval: Manual
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: model-validation-operator
+  namespace: model-validation-operator-system
+spec:
+  channel: stable
+  installPlanApproval: Manual
+  name: model-validation-operator
+  source: model-validation-operator-catalog
+  sourceNamespace: openshift-marketplace
 ```
 
-With manual approval, find the pending InstallPlan and approve it after
-reviewing it:
+Save that manifest as `subscription-manual.yaml` and apply it, then find the
+pending InstallPlan and approve it after reviewing it:
 
 ```sh
+oc apply -f subscription-manual.yaml
 oc get installplans -n "$OPERATOR_NAMESPACE"
 oc describe installplan <installplan-name> -n "$OPERATOR_NAMESPACE"
 oc patch installplan <installplan-name> -n "$OPERATOR_NAMESPACE" \
@@ -101,9 +112,9 @@ oc wait --for=condition=complete job/download-extract-model \
 oc apply -n "$APP_NAMESPACE" -f ../verify.yaml
 ```
 
-`verify.yaml` creates the `ModelValidation` resource before its labeled Pod.
-Confirm the resource exists and that the webhook added the `model-validation`
-init container to the Pod:
+`verify.yaml` creates the first `ModelValidation` resource and then a Pod whose
+label selects it. Confirm the resource exists and that the webhook added the
+`model-validation` init container to the Pod:
 
 ```sh
 oc get modelvalidations.ml.sigstore.dev oss-na24-slasa-workshop -n "$APP_NAMESPACE"
