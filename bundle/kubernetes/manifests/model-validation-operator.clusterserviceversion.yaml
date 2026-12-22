@@ -296,6 +296,8 @@ spec:
                   valueFrom:
                     fieldRef:
                       fieldPath: metadata.namespace
+                - name: RELATED_IMAGE_MODEL_VALIDATION_AGENT
+                  value: ghcr.io/sigstore/model-validation-operator-agent:v1.0.0
                 image: ghcr.io/sigstore/model-validation-operator:v1.0.0
                 livenessProbe:
                   httpGet:
@@ -396,6 +398,9 @@ spec:
   provider:
     name: Sigstore
     url: https://sigstore.dev/
+  relatedImages:
+  - image: ghcr.io/sigstore/model-validation-operator-agent:v1.0.0
+    name: model-validation-agent
   version: 1.0.0
   webhookdefinitions:
   - admissionReviewVersions:

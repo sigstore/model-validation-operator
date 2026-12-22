@@ -15,6 +15,10 @@
 // Package constants provides shared constants used throughout the model validation operator
 package constants
 
+import "os"
+
+const modelValidationAgentImageEnv = "RELATED_IMAGE_MODEL_VALIDATION_AGENT"
+
 const (
 	// ModelValidationInitContainerName is the name of the init container injected for model validation
 	ModelValidationInitContainerName = "model-validation"
@@ -29,7 +33,19 @@ var (
 	// It contains the validation-agent binary which natively validates models
 	// using the model-transparency-go library. Used for both one-shot and
 	// continuous validation modes.
-	// This can be overridden at build time via ldflags:
+	// This can be overridden at runtime via RELATED_IMAGE_MODEL_VALIDATION_AGENT,
+	// or at build time via ldflags:
 	//   go build -ldflags="-X github.com/sigstore/model-validation-operator/internal/constants.ModelValidationAgentImage=myimage:tag"
 	ModelValidationAgentImage = "ghcr.io/sigstore/model-validation-agent:v0.1.0"
 )
+
+func init() {
+	ModelValidationAgentImage = modelValidationAgentImageFromEnv(ModelValidationAgentImage)
+}
+
+func modelValidationAgentImageFromEnv(fallback string) string {
+	if image := os.Getenv(modelValidationAgentImageEnv); image != "" {
+		return image
+	}
+	return fallback
+}

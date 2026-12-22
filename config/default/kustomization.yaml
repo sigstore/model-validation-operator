@@ -1,6 +1,11 @@
 # Adds namespace to all resources.
 namespace: model-validation-operator-system
 
+configMapGenerator:
+- name: related-images
+  envs:
+  - images.env
+
 # Value of this field is prepended to the
 # names of all resources, e.g. a deployment named
 # "wordpress" becomes "alices-wordpress".
@@ -40,6 +45,18 @@ patches:
 - path: manager_metrics_patch.yaml
   target:
     kind: Deployment
+
+replacements:
+- source:
+    kind: ConfigMap
+    name: related-images
+    fieldPath: data.RELATED_IMAGE_MODEL_VALIDATION_AGENT
+  targets:
+  - select:
+      kind: Deployment
+      name: controller-manager
+    fieldPaths:
+    - spec.template.spec.containers.[name=manager].env.[name=RELATED_IMAGE_MODEL_VALIDATION_AGENT].value
 
 # Uncomment the patches line if you enable Metrics and CertManager
 # [METRICS-WITH-CERTS] To enable metrics protected with certManager, uncomment the following line.
