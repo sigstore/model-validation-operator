@@ -80,9 +80,12 @@ var _ = Describe("Telemetry injection", func() {
 				})
 				// TelemetryConfigs are cluster-scoped, so a leftover from a
 				// failed test would keep matching pods in other tests'
-				// namespaces. Wait until it is actually gone.
+				// namespaces. Wait until it is actually gone from the
+				// webhook's cache: the webhook reads through the manager's
+				// client, which can briefly lag behind the API server after
+				// a delete.
 				Eventually(ctx, func(ctx context.Context) bool {
-					err := k8sClient.Get(ctx, types.NamespacedName{Name: name}, &v1alpha1.TelemetryConfig{})
+					err := cachedClient.Get(ctx, types.NamespacedName{Name: name}, &v1alpha1.TelemetryConfig{})
 					return apierrors.IsNotFound(err)
 				}, 5*time.Second).Should(BeTrue())
 			}
@@ -117,6 +120,14 @@ var _ = Describe("Telemetry injection", func() {
 			}
 			telemetryConfigNames = append(telemetryConfigNames, name)
 			Expect(k8sClient.Create(ctx, tc)).To(Succeed())
+
+			// The webhook reads through the manager's informer-backed
+			// client, which can briefly lag behind the API server. Wait
+			// until the config is visible to the webhook before creating
+			// pods that depend on it.
+			Eventually(ctx, func(ctx context.Context) error {
+				return cachedClient.Get(ctx, types.NamespacedName{Name: name}, &v1alpha1.TelemetryConfig{})
+			}, 5*time.Second).Should(Succeed())
 		}
 
 		// createLabeledPodAndGetInitContainer creates a labeled pod and returns the
