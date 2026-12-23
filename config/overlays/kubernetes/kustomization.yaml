@@ -1,0 +1,121 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ../../default
+- ../../prometheus
+- metrics-certificate.yaml
+
+components:
+- ../../components/webhook
+- ../../components/certmanager
+- ../../components/metrics-port
+- ../../components/webhook-replacements
+
+namespace: model-validation-operator-system
+
+images:
+- name: controller
+  newName: ghcr.io/sigstore/model-validation-operator
+  newTag: v1.0.0
+
+configMapGenerator:
+- name: webhook-config
+  literals:
+  - service-name=model-validation-webhook
+  - namespace=model-validation-operator-system
+  - dns-name-short=model-validation-webhook.model-validation-operator-system.svc
+  - dns-name-full=model-validation-webhook.model-validation-operator-system.svc.cluster.local
+  - cert-annotation=model-validation-operator-system/serving-cert
+
+patches:
+- path: metrics-cert-manager-patch.yaml
+  target:
+    kind: Deployment
+    name: controller-manager
+- patch: |-
+    - op: replace
+      path: /spec/endpoints/0/tlsConfig
+      value:
+        serverName: SERVICE_NAME.SERVICE_NAMESPACE.svc
+        insecureSkipVerify: false
+        ca:
+          secret:
+            name: metrics-server-cert
+            key: ca.crt
+  target:
+    group: monitoring.coreos.com
+    version: v1
+    kind: ServiceMonitor
+    name: controller-manager-metrics-monitor
+
+replacements:
+- source:
+    kind: ConfigMap
+    name: webhook-config
+    fieldPath: data.cert-annotation
+  targets:
+  - select:
+      kind: MutatingWebhookConfiguration
+    fieldPaths:
+    - metadata.annotations.[cert-manager.io/inject-ca-from]
+    options:
+      create: true
+- source:
+    kind: Service
+    version: v1
+    name: controller-manager-metrics-service
+    fieldPath: metadata.name
+  targets:
+  - select:
+      kind: Certificate
+      group: cert-manager.io
+      version: v1
+      name: metrics-certs
+    fieldPaths:
+    - spec.dnsNames.0
+    - spec.dnsNames.1
+    options:
+      delimiter: '.'
+      index: 0
+      create: true
+  - select:
+      kind: ServiceMonitor
+      group: monitoring.coreos.com
+      version: v1
+      name: controller-manager-metrics-monitor
+    fieldPaths:
+    - spec.endpoints.0.tlsConfig.serverName
+    options:
+      delimiter: '.'
+      index: 0
+      create: true
+- source:
+    kind: Service
+    version: v1
+    name: controller-manager-metrics-service
+    fieldPath: metadata.namespace
+  targets:
+  - select:
+      kind: Certificate
+      group: cert-manager.io
+      version: v1
+      name: metrics-certs
+    fieldPaths:
+    - spec.dnsNames.0
+    - spec.dnsNames.1
+    options:
+      delimiter: '.'
+      index: 1
+      create: true
+  - select:
+      kind: ServiceMonitor
+      group: monitoring.coreos.com
+      version: v1
+      name: controller-manager-metrics-monitor
+    fieldPaths:
+    - spec.endpoints.0.tlsConfig.serverName
+    options:
+      delimiter: '.'
+      index: 1
+      create: true

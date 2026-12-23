@@ -1,0 +1,163 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ../../default
+- ../../prometheus
+- metrics-serving-ca.yaml
+
+components:
+- ../../components/webhook
+- ../../components/metrics-port
+- ../../components/webhook-replacements
+
+namespace: model-validation-operator-system
+
+images:
+- name: controller
+  newName: ghcr.io/sigstore/model-validation-operator
+  newTag: v1.0.0
+
+configMapGenerator:
+- name: webhook-config
+  literals:
+  - service-name=model-validation-webhook
+  - namespace=model-validation-operator-system
+  - dns-name-short=model-validation-webhook.model-validation-operator-system.svc
+  - dns-name-full=model-validation-webhook.model-validation-operator-system.svc.cluster.local
+
+patches:
+- path: metrics-cert-manager-patch.yaml
+  target:
+    kind: Deployment
+    name: controller-manager
+- patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/volumeMounts/-
+      value:
+        mountPath: /tmp/k8s-webhook-server/serving-certs
+        name: webhook-certs
+        readOnly: true
+    - op: add
+      path: /spec/template/spec/volumes/-
+      value:
+        name: webhook-certs
+        secret:
+          secretName: webhook-server-cert
+  target:
+    kind: Deployment
+    name: controller-manager
+- patch: |-
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: model-validation-webhook
+      annotations:
+        service.beta.openshift.io/serving-cert-secret-name: webhook-server-cert
+  target:
+    kind: Service
+    name: model-validation-webhook
+- patch: |-
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: controller-manager-metrics-service
+      annotations:
+        service.beta.openshift.io/serving-cert-secret-name: metrics-server-cert
+  target:
+    kind: Service
+    name: controller-manager-metrics-service
+- patch: |-
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: MutatingWebhookConfiguration
+    metadata:
+      name: mutating-webhook-configuration
+      annotations:
+        service.beta.openshift.io/inject-cabundle: "true"
+  target:
+    kind: MutatingWebhookConfiguration
+    name: mutating-webhook-configuration
+- patch: |-
+    apiVersion: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    metadata:
+      name: modelvalidations.ml.sigstore.dev
+      annotations:
+        service.beta.openshift.io/inject-cabundle: "true"
+  target:
+    kind: CustomResourceDefinition
+    name: modelvalidations.ml.sigstore.dev
+- patch: |-
+    apiVersion: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    metadata:
+      name: telemetryconfigs.ml.sigstore.dev
+      annotations:
+        service.beta.openshift.io/inject-cabundle: "true"
+  target:
+    kind: CustomResourceDefinition
+    name: telemetryconfigs.ml.sigstore.dev
+- patch: |-
+    - op: replace
+      path: /spec/endpoints/0/tlsConfig
+      value:
+        serverName: SERVICE_NAME.SERVICE_NAMESPACE.svc
+        insecureSkipVerify: false
+        ca:
+          configMap:
+            name: metrics-serving-ca
+            key: service-ca.crt
+    - op: add
+      path: /metadata/labels/openshift.io~1cluster-monitoring
+      value: "true"
+  target:
+    group: monitoring.coreos.com
+    version: v1
+    kind: ServiceMonitor
+    name: controller-manager-metrics-monitor
+- patch: |-
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: model-validation-operator-system
+      labels:
+        openshift.io/cluster-monitoring: "true"
+  target:
+    kind: Namespace
+    name: model-validation-operator-system
+
+replacements:
+- source:
+    kind: Service
+    version: v1
+    name: controller-manager-metrics-service
+    fieldPath: metadata.name
+  targets:
+  - select:
+      kind: ServiceMonitor
+      group: monitoring.coreos.com
+      version: v1
+      name: controller-manager-metrics-monitor
+    fieldPaths:
+    - spec.endpoints.0.tlsConfig.serverName
+    options:
+      delimiter: '.'
+      index: 0
+      create: true
+- source:
+    kind: Service
+    version: v1
+    name: controller-manager-metrics-service
+    fieldPath: metadata.namespace
+  targets:
+  - select:
+      kind: ServiceMonitor
+      group: monitoring.coreos.com
+      version: v1
+      name: controller-manager-metrics-monitor
+    fieldPaths:
+    - spec.endpoints.0.tlsConfig.serverName
+    options:
+      delimiter: '.'
+      index: 1
+      create: true
