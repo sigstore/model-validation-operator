@@ -577,6 +577,9 @@ E2E_TEST_MODEL ?= model-validation-test-model:latest
 MODEL_TRANSPARENCY_IMG ?= ghcr.io/sigstore/model-transparency-cli:v1.0.1
 CERTMANAGER_VERSION ?= v1.18.2
 CERT_MANAGER_YAML ?= https://github.com/cert-manager/cert-manager/releases/download/$(CERTMANAGER_VERSION)/cert-manager.yaml
+# Keep this in sync with the prometheus-operator monitoring API dependency in go.mod.
+PROMETHEUS_OPERATOR_VERSION ?= v0.95.2
+PROMETHEUS_OPERATOR_CRD_URL ?= https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/$(PROMETHEUS_OPERATOR_VERSION)/example/prometheus-operator-crd
 KIND_CLUSTER ?= kind
 
 # Build and sign test model
@@ -633,6 +636,14 @@ e2e-uninstall-certmanager: ## Uninstall cert-manager
 	@echo "Uninstalling cert-manager..."
 	-$(KUBECTL) delete -f $(CERT_MANAGER_YAML)
 
+# The production overlay applies these resources. E2E needs their APIs, not a running Prometheus Operator.
+.PHONY: e2e-install-prometheus-operator-crds
+e2e-install-prometheus-operator-crds:
+	@echo "Installing Prometheus Operator CRDs required by the production overlay..."
+	$(KUBECTL) apply -f $(PROMETHEUS_OPERATOR_CRD_URL)/monitoring.coreos.com_prometheusrules.yaml
+	$(KUBECTL) apply -f $(PROMETHEUS_OPERATOR_CRD_URL)/monitoring.coreos.com_servicemonitors.yaml
+	$(KUBECTL) wait --for=condition=Established --timeout=60s crd/prometheusrules.monitoring.coreos.com crd/servicemonitors.monitoring.coreos.com
+
 # Load test images into the kind cluster
 
 .PHONY: e2e-build-image
@@ -682,7 +693,9 @@ e2e-setup-model-data: e2e-load-images e2e-setup-namespaces
 	$(KUBECTL) rollout status daemonset/model-data-setup -n $(E2E_TEST_NAMESPACE) --timeout=120s
 
 .PHONY: e2e-deploy-operator
-e2e-deploy-operator: e2e-setup-namespaces deploy
+e2e-deploy-operator: e2e-setup-namespaces
+	$(MAKE) e2e-install-prometheus-operator-crds
+	$(MAKE) deploy
 	@echo "E2E operator deployment complete"
 
 .PHONY: e2e-wait-operator
