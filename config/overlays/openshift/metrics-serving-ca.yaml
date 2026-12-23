@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: metrics-serving-ca
+  namespace: system
+  annotations:
+    service.beta.openshift.io/inject-cabundle: "true"

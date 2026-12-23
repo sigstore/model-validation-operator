@@ -58,11 +58,30 @@ BUNDLE_GEN_FLAGS ?= -q --overwrite --version $(VERSION) $(BUNDLE_METADATA_OPTS)
 BUNDLE_VARIANT ?= kubernetes
 BUNDLE_DIR = bundle/$(BUNDLE_VARIANT)
 
-# BUNDLE_OVERLAY defines which overlay to use for bundle generation.
+# Record whether the legacy BUNDLE_OVERLAY variable was supplied by the caller.
+BUNDLE_OVERLAY_ORIGIN := $(origin BUNDLE_OVERLAY)
+
+# BUNDLE_OVERLAY defines which overlay under config/overlays to use for bundle generation.
 BUNDLE_OVERLAY ?= olm
+
+# BUNDLE_MANIFEST_OVERLAY selects a platform-specific bundle kustomization under config/manifests.
+# By default, use the bundle variant. An explicit BUNDLE_OVERLAY keeps using the legacy path.
+ifeq ($(BUNDLE_OVERLAY_ORIGIN),undefined)
+BUNDLE_MANIFEST_OVERLAY ?= $(BUNDLE_VARIANT)
+else
+BUNDLE_MANIFEST_OVERLAY ?=
+endif
 
 # BUNDLE_IMAGE_OVERLAY selects the overlay whose image is updated before generation.
 BUNDLE_IMAGE_OVERLAY ?= $(BUNDLE_OVERLAY)
+
+ifeq ($(strip $(BUNDLE_MANIFEST_OVERLAY)),)
+BUNDLE_BUILD_KUSTOMIZATION = ../../config/overlays/$(BUNDLE_OVERLAY)
+BUNDLE_IMAGE_KUSTOMIZATION = config/overlays/$(BUNDLE_IMAGE_OVERLAY)
+else
+BUNDLE_BUILD_KUSTOMIZATION = ../../config/manifests/$(BUNDLE_MANIFEST_OVERLAY)
+BUNDLE_IMAGE_KUSTOMIZATION = config/manifests/$(BUNDLE_MANIFEST_OVERLAY)
+endif
 
 # USE_IMAGE_DIGESTS defines if images are resolved via tags or digests
 # You can enable this value if you would like to use SHA Based Digests
@@ -286,6 +305,14 @@ deploy: manifests kustomize ## Deploy controller to the K8s cluster specified in
 undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
 	$(KUSTOMIZE) build config/overlays/production | $(KUBECTL) delete --ignore-not-found=$(ignore-not-found) -f -
 
+.PHONY: deploy-openshift
+deploy-openshift: ## Deploy the operator using OpenShift service-ca and monitoring.
+	$(KUBECTL) apply -k config/overlays/openshift
+
+.PHONY: deploy-kubernetes
+deploy-kubernetes: ## Deploy the operator using cert-manager and Prometheus Operator.
+	$(KUBECTL) apply -k config/overlays/kubernetes
+
 ##@ Dependencies
 
 ## Location to install dependencies to
@@ -393,9 +420,9 @@ endif
 generate-bundle: manifests kustomize operator-sdk ## Generate and validate one OLM bundle variant.
 	@test -n "$(BUNDLE_SKIP_RANGE)" || { echo "Unable to derive BUNDLE_SKIP_RANGE; fetch release tags or set BUNDLE_SKIP_RANGE explicitly" >&2; exit 1; }
 	$(OPERATOR_SDK) generate kustomize manifests -q
-	cd config/overlays/$(BUNDLE_IMAGE_OVERLAY) && $(KUSTOMIZE) edit set image controller=$(IMG)
+	cd $(BUNDLE_IMAGE_KUSTOMIZATION) && $(KUSTOMIZE) edit set image controller=$(IMG)
 	mkdir -p $(BUNDLE_DIR)
-	cd $(BUNDLE_DIR) && cp ../../PROJECT . && $(KUSTOMIZE) build ../../config/overlays/$(BUNDLE_OVERLAY) | $(OPERATOR_SDK) generate bundle $(BUNDLE_GEN_FLAGS) --output-dir . --kustomize-dir ../../config/manifests && rm PROJECT
+	cd $(BUNDLE_DIR) && cp ../../PROJECT . && $(KUSTOMIZE) build $(BUNDLE_BUILD_KUSTOMIZATION) | $(OPERATOR_SDK) generate bundle $(BUNDLE_GEN_FLAGS) --output-dir . --kustomize-dir ../../config/manifests && rm PROJECT
 	# Correct the port and service wiring of the webhook definitions Operator SDK derived from config/webhook.
 	# The CSV is targeted by kind only so the patch keeps applying when VERSION changes.
 	@set -eu; \
@@ -429,11 +456,11 @@ bundle: ## Generate and validate both Kubernetes and OpenShift Community bundles
 
 .PHONY: bundle-kubernetes
 bundle-kubernetes: ## Generate an OLM bundle for vanilla Kubernetes.
-	$(MAKE) generate-bundle BUNDLE_VARIANT=kubernetes BUNDLE_OVERLAY=olm BUNDLE_IMAGE_OVERLAY=olm
+	$(MAKE) generate-bundle BUNDLE_VARIANT=kubernetes
 
 .PHONY: bundle-openshift
 bundle-openshift: ## Generate an OLM bundle for OpenShift Community.
-	$(MAKE) generate-bundle BUNDLE_VARIANT=openshift BUNDLE_OVERLAY=olm-openshift-community BUNDLE_IMAGE_OVERLAY=olm
+	$(MAKE) generate-bundle BUNDLE_VARIANT=openshift
 
 .PHONY: bundle-build
 bundle-build: ## Build the bundle image.

@@ -18,52 +18,43 @@ This project is a proof of concept based on the [sigstore/model-transperency-cli
 
 ### Installation
 
-The operator can be installed via [kustomize](https://kustomize.io/) using different deployment overlays.
+Install with the platform overlay that matches your cluster. Both overlays enable the admission webhook, HTTPS metrics, and a `ServiceMonitor`.
 
-#### Production Deployment
-For production environments with cert-manager integration:
+#### Kubernetes
 
-**Prerequisites:** Install [cert-manager](https://cert-manager.io/) first:
+Install [cert-manager](https://cert-manager.io/docs/installation/) and [Prometheus Operator](https://prometheus-operator.dev/) first. Configure your Prometheus instance to select the `ServiceMonitor` in `model-validation-operator-system`.
+
 ```bash
-kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.17.2/cert-manager.yaml
+kubectl apply -k config/overlays/kubernetes
+# or
+make deploy-kubernetes
 ```
 
-Then deploy the operator:
+The Kubernetes overlay uses cert-manager to issue the webhook and metrics certificates. It uses the metrics certificate as the trust root for Prometheus scraping.
+
+#### OpenShift
+
+OpenShift provides service-ca for certificates and a built-in monitoring stack for `ServiceMonitor` resources.
+
 ```bash
-kubectl apply -k https://github.com/sigstore/model-validation-operator/config/overlays/production
-# or local
-kubectl apply -k config/overlays/production
+oc apply -k config/overlays/openshift
+# or
+make deploy-openshift
 ```
 
-#### Testing Deployment
-For testing environments with manual certificate management:
-```bash
-kubectl apply -k https://github.com/sigstore/model-validation-operator/config/overlays/testing
-# or local
-kubectl apply -k config/overlays/testing
-```
-
-#### Development Deployment
-For development environments, deploying the operator without the webhook integration:
-```bash
-kubectl apply -k https://github.com/sigstore/model-validation-operator/config/overlays/development
-# or local
-kubectl apply -k config/overlays/development
-```
-
-#### OLM Deployment
-For OpenShift/OLM environments:
-```bash
-kubectl apply -k https://github.com/sigstore/model-validation-operator/config/overlays/olm
-# or local
-kubectl apply -k config/overlays/olm
-```
+The overlay requests service-ca certificates for the webhook and metrics services, enables CA injection for the webhook and CRDs, and labels the namespace for cluster monitoring.
 
 #### Uninstall
-To uninstall the operator, use the same overlay you used for installation:
+
+Delete resources with the same platform overlay:
+
 ```bash
-kubectl delete -k config/overlays/production
+kubectl delete -k config/overlays/kubernetes
+# or on OpenShift
+oc delete -k config/overlays/openshift
 ```
+
+The `production` overlay adds production settings on top of the Kubernetes platform overlay. The `development` and `testing` overlays retain their current standalone workflows, and `olm` remains available for existing OLM deployment workflows.
 
 ### Configuration Structure
 
@@ -75,30 +66,25 @@ config/
 ├── rbac/                     # RBAC permissions
 ├── webhook/                  # Webhook configuration
 ├── manager/                  # Controller manager deployment
-├── manifests/                # OLM manifests
+├── manifests/                # OLM base and platform-specific bundle variants
 ├── components/               # Reusable components
 │   ├── webhook/              # Webhook service component
 │   ├── certmanager/          # Certificate manager component
 │   ├── manual-tls/           # Manual TLS configuration
 │   ├── metrics-port/         # Metrics configuration
 │   └── webhook-replacements/ # Webhook configuration replacements
-└── overlays/                 # Environment-specific overlays
-    ├── production/           # Production (cert-manager)
+└── overlays/
+    ├── kubernetes/           # cert-manager TLS and Prometheus Operator
+    ├── openshift/            # service-ca TLS and built-in monitoring
+    ├── production/           # Production settings layered on Kubernetes
     ├── development/          # Development (operator only, no webhooks)
     ├── testing/              # Testing (manual, self-signed certs)
-    └── olm/                  # OpenShift/OLM
+    └── olm/                  # OLM-managed webhook certificates
 ```
 
 #### Certificate Management
 
-The operator supports different certificate management approaches:
-
-1. **Production**: Uses cert-manager for automatic certificate management
-   - **⚠️ Important**: The default cert-manager configuration uses self-signed certificates
-   - For production environments, you should configure cert-manager with a proper CA issuer
-2. **Development**: Does not use certificates, there are no webhook configurations in this overlay
-3. **Testing**: Uses manual, self-signed certificate management for testing scenarios
-4. **OLM**: Uses OLM's built-in certificate management for OpenShift deployments
+The Kubernetes platform overlay uses the repository's self-signed cert-manager issuer by default. For production, configure cert-manager with an issuer trusted by your organization. The OpenShift overlay uses service-ca for service certificates and CA injection.
 
 #### Running the Webhook Server Locally
 

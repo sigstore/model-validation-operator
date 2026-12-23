@@ -1,0 +1,64 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ../bases
+- ../../default
+- ../../samples
+- ../../scorecard
+
+components:
+- ../patches
+- ../../components/webhook
+- ../../components/metrics-port
+- ../../components/service-monitor
+- ../../components/webhook-replacements
+
+configMapGenerator:
+- name: webhook-config
+  literals:
+  - service-name=model-validation-webhook
+  - namespace=model-validation-operator-system
+  - dns-name-short=model-validation-webhook.model-validation-operator-system.svc
+  - dns-name-full=model-validation-webhook.model-validation-operator-system.svc.cluster.local
+
+patches:
+- target:
+    group: apps
+    version: v1
+    kind: Deployment
+    name: model-validation-controller-manager
+    namespace: model-validation-operator-system
+  patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: model-validation-controller-manager
+      namespace: model-validation-operator-system
+    spec:
+      template:
+        spec:
+          containers:
+          - name: manager
+            volumeMounts:
+            - name: cert
+              $patch: delete
+          volumes:
+          - name: cert
+            $patch: delete
+
+replacements:
+- source:
+    kind: Deployment
+    name: model-validation-controller-manager
+    fieldPath: spec.template.spec.containers.[name=manager].image
+  targets:
+  - select:
+      kind: ClusterServiceVersion
+    fieldPaths:
+    - metadata.annotations.containerImage
+
+images:
+- name: controller
+  newName: ghcr.io/sigstore/model-validation-operator
+  newTag: v1.0.0
