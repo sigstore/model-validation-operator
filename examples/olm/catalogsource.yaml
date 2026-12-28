@@ -1,0 +1,13 @@
+apiVersion: operators.coreos.com/v1alpha1
+kind: CatalogSource
+metadata:
+  name: model-validation-operator-catalog
+  namespace: openshift-marketplace
+spec:
+  sourceType: grpc
+  image: ghcr.io/sigstore/model-validation-operator-catalog:v1.0.0
+  displayName: Model Validation Operator
+  publisher: Sigstore
+  updateStrategy:
+    registryPoll:
+      interval: 15m
