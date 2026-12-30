@@ -37,19 +37,18 @@ OLM discovers the images the operator needs through the CSV: the deployment refe
 
 ### Building and publishing the catalog image
 
-1. On your workstation with unrestricted network access, clone the repository and check out the release tag:
+1. On your workstation with unrestricted network access, clone the repository and check out the revision that publishes the operator images you are mirroring. The examples in this guide use version `1.0.0`, the current `VERSION` value in the Makefile:
 
    ```sh
    git clone https://github.com/sigstore/model-validation-operator.git
    cd model-validation-operator
-   git checkout v1.0.0
    ```
 
-2. Build and push the bundle and catalog images to a registry that your mirroring workstation can reach. The following example pushes them to a repository that you control:
+2. Build and push the bundle and catalog images to a registry that your mirroring workstation can reach. The following example pushes them to a repository that you control. The `BUNDLE_VARIANT=openshift` variable selects the OpenShift bundle variant in `bundle/openshift/`, which is the variant that serves the `stable` channel:
 
    ```sh
    make bundle-build bundle-push \
-     IMG=ghcr.io/sigstore/model-validation-operator:v1.0.0 \
+     BUNDLE_VARIANT=openshift \
      BUNDLE_IMG=YOUR_REGISTRY/MVO_BUNDLE_REPOSITORY:v1.0.0
 
    make catalog-build catalog-push \
