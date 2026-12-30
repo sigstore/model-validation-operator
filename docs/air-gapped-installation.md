@@ -13,7 +13,7 @@ The operator supports all container images it needs being discovered automatical
 
 * A running Red Hat OpenShift Container Platform 4.16 or later cluster.
 * Access to the OpenShift web console with the `cluster-admin` role.
-* A workstation with unrestricted network access, with the `oc` and `podman` binaries installed.
+* A workstation with unrestricted network access, with the `oc` and `podman` binaries installed. The catalog-less alternative path additionally requires the `skopeo` binary.
 * A mirror registry that supports Docker v2-2, such as a mirror registry for Red Hat OpenShift or Red Hat Quay, that is reachable from both the workstation and the cluster. The OpenShift image registry cannot be used as the target registry because it does not support pushing without a tag, which is required during the mirroring process.
 * If your mirror registry requires authentication, a credentials file on the workstation, for example `${XDG_RUNTIME_DIR}/containers/auth.json`.
 * RHTAS, or another private Sigstore instance, running inside the cluster network, if you want to verify models that were signed by a private certificate authority (CA), transparency log, or timestamp authority.
@@ -59,7 +59,7 @@ OLM discovers the images the operator needs through the CSV: the deployment refe
    The catalog build renders `catalog/template.yaml` with `opm`, validates it, and produces an FBC catalog image for the `stable` channel.
 
    > **Note**
-   > If the upstream bundle image `ghcr.io/sigstore/model-validation-operator-bundle:v1.0.0` is pullable from your workstation, you can build the catalog directly from it by omitting the `CATALOG_BUNDLE_IMG` override.
+   > If the upstream bundle image `ghcr.io/sigstore/model-validation-operator-bundle:v1.0.0` is pullable from your workstation, you can build the catalog directly from it by omitting the `CATALOG_BUNDLE_IMG` override. Confirm that the published bundle image is the OpenShift bundle variant before doing so.
 
 3. Record the catalog image reference, `YOUR_REGISTRY/MVO_CATALOG_REPOSITORY:v1.0.0` in this example. It is the index image used in the next step.
 
@@ -102,9 +102,6 @@ OLM discovers the images the operator needs through the CSV: the deployment refe
    > **Note**
    > Using an `ImageContentSourcePolicy` (ICSP) object to configure repository mirroring is deprecated. If you prefer `ImageDigestMirrorSet` (IDMS) objects, convert the generated file with `oc adm migrate icsp manifests-MVO_CATALOG_REPOSITORY-<random_number>/imageContentSourcePolicy.yaml --dest-dir IDMS_OUTPUT_DIRECTORY` and apply the IDMS manifest instead.
 
-   > **Note**
-   > The CSV references its images by tag, and digest mirror policies resolve tag references against the source registry before pulling from the mirror. To make tag references resolve without contacting `ghcr.io` at all, also create an `ImageTagMirrorSet` object that maps `ghcr.io/sigstore` to the mirror registry, in the same way as in the catalog-less procedure below.
-
 ### Alternative: mirroring the images without a catalog
 
 For catalog-less installations, mirror the three operator images directly with `skopeo` and apply the bundle manifests from the mirrored bundle image.
@@ -139,16 +136,49 @@ For catalog-less installations, mirror the three operator images directly with `
        - MIRROR_REGISTRY_FQDN:MIRROR_REGISTRY_PORT/MIRROR_REPOSITORY
    ```
 
-3. Extract the bundle manifests from the mirrored bundle image and apply them:
+3. Create the operator namespace and an OperatorGroup, so that Operator Lifecycle Manager (OLM) resolves the ClusterServiceVersion (CSV) after you apply it. The bundle's namespaced objects, including the CSV, belong to `model-validation-operator-system`:
+
+   ```sh
+   oc create namespace model-validation-operator-system
+   ```
+
+   ```yaml
+   apiVersion: operators.coreos.com/v1
+   kind: OperatorGroup
+   metadata:
+     name: model-validation-operator-system
+     namespace: model-validation-operator-system
+   spec: {}
+   ```
+
+   ```sh
+   oc apply -f operatorgroup.yaml
+   ```
+
+   An OperatorGroup with an empty `spec` selects all namespaces, which matches the CSV's **All namespaces** install mode.
+
+   > **Important**
+   > Do not skip this step. OLM only creates the operator Deployment for a directly applied CSV if a matching OperatorGroup exists in its namespace. Without the OperatorGroup, the CRDs and RBAC still apply, so no error is visible, but the webhook never runs and labeled pods are admitted without validation.
+
+4. Extract the bundle manifests from the mirrored bundle image and apply them into the operator namespace:
 
    ```sh
    podman create --name mvo-bundle MIRROR_REGISTRY_FQDN:MIRROR_REGISTRY_PORT/MIRROR_REPOSITORY/model-validation-operator-bundle:v1.0.0
    podman cp mvo-bundle:/manifests ./mvo-bundle-manifests
    podman rm mvo-bundle
-   oc apply -f ./mvo-bundle-manifests
+   oc apply -n model-validation-operator-system -f ./mvo-bundle-manifests
    ```
 
-   Because the mirroring configuration from the previous step redirects the image references, the operator, webhook, and validation agent are pulled from the mirror registry.
+5. Verify that OLM adopted the CSV and that the operator is running:
+
+   ```sh
+   oc get csv model-validation-operator.v1.0.0 -n model-validation-operator-system -o jsonpath='{.status.phase}'
+   oc get deployment model-validation-controller-manager -n model-validation-operator-system
+   ```
+
+   The CSV must report `Succeeded`. If it remains in a pending phase, the OperatorGroup from step 3 is missing or the namespace does not exist.
+
+   Because the mirroring configuration from step 2 redirects the image references, the operator, webhook, and validation agent are pulled from the mirror registry.
 
 ## Procedure — install the operator offline
 
@@ -159,7 +189,7 @@ For catalog-less installations, mirror the three operator images directly with `
      -p '[{"op": "add", "path": "/spec/disableAllDefaultSources", "value": true}]'
    ```
 
-2. Apply the generated `ImageContentSourcePolicy` manifest, or the converted IDMS manifest from the previous note, so that the cluster nodes pull from the mirror registry:
+2. Apply the generated `ImageContentSourcePolicy` manifest, or the converted IDMS manifest from the note in the mirroring procedure, so that the cluster nodes pull from the mirror registry:
 
    ```sh
    oc apply -f manifests-MVO_CATALOG_REPOSITORY-<random_number>/imageContentSourcePolicy.yaml
@@ -178,7 +208,7 @@ For catalog-less installations, mirror the three operator images directly with `
    oc get packagemanifest model-validation-operator -n openshift-marketplace
    ```
 
-   The catalog source pod must report `READY 1/1` before the package manifest appears.
+   The CatalogSource must report `READY True` (its catalog pod `1/1` in `openshift-marketplace`) before the package manifest appears.
 
    > **Note**
    > If your mirror registry requires authentication, the catalog source pod pulls the catalog image with the global pull secret. If the pod reports an image pull error, add the mirror registry credentials to the global pull secret as described in [Updating the global pull secret](https://docs.redhat.com/en/documentation/openshift_container_platform/4.16/html-single/images/index) in the OpenShift Container Platform documentation.
