@@ -1,0 +1,15 @@
+apiVersion: ml.sigstore.dev/v1alpha1
+kind: ModelValidation
+metadata:
+  name: {{.ModelName}}
+  namespace: {{.Namespace}}
+spec:
+  config:
+    pkiConfig:
+      certificateAuthority: {{.KeyPath}}
+  model:
+    path: /fixtures/pki/model
+    signaturePath: /fixtures/pki/model/model.sig
+    ignorePaths:
+    - /fixtures/pki/model/ignore-me
+  imagePullPolicy: IfNotPresent
