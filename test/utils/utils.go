@@ -165,6 +165,17 @@ func GetProjectDir() (string, error) {
 	return wd, nil
 }
 
+// CollectE2ECoverage saves coverage counters from the running manager Pods,
+// which are lost when a test replaces those Pods. It does nothing unless
+// E2E_COLLECT_COVERAGE=true, as set when the manager runs Dockerfile.coverage.
+func CollectE2ECoverage() error {
+	if os.Getenv("E2E_COLLECT_COVERAGE") != "true" {
+		return nil
+	}
+	_, err := Run(exec.Command("make", "collect-e2e-coverage"))
+	return err
+}
+
 // KubectlApply applies a YAML resource from embedded bytes data or template
 // If templateData is nil, yamlData is used directly. If templateData is provided,
 // yamlData is treated as a template.

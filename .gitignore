@@ -3,6 +3,7 @@
 /bin
 
 cover.out
+e2e-coverage-data/
 # editor and IDE paraphernalia
 .idea
 .vscode
