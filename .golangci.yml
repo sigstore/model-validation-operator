@@ -3,6 +3,10 @@ version: "2"
 run:
   timeout: 5m
   allow-parallel-runners: true
+  build-tags:
+    - integration
+    - ha
+    - upgrade
 
 linters:
   enable:

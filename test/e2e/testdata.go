@@ -1,3 +1,5 @@
+//go:build integration || ha
+
 /*
 Copyright 2025.
 
