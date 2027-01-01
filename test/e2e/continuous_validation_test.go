@@ -33,7 +33,7 @@ const continuousValidationTestBatch = "continuous-validation"
 var _ = Describe("ContinuousValidation lifecycle", func() {
 	It("should inject a native sidecar that passes its probes, re-validates at the configured interval "+
 		"and terminates cleanly", func() {
-		podData := utils.DefaultPodData("continuous-validation-pod", webhookTestNamespace,
+		podData := utils.FixturePodData("continuous-validation-pod", webhookTestNamespace,
 			"continuous-validation-model", continuousValidationTestBatch)
 		crData := utils.CRTemplateData{ModelName: podData.ModelName, Namespace: podData.Namespace}
 		// Delete the pod before its ModelValidation so the webhook can still

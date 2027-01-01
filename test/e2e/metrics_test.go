@@ -35,7 +35,7 @@ const metricsTestModelName = "metrics-test-model"
 
 // defaultMetricsPodData creates a standard metrics test pod configuration
 func defaultMetricsPodData(podName string) utils.PodTemplateData {
-	return utils.DefaultPodData(podName, webhookTestNamespace, metricsTestModelName, "metrics")
+	return utils.FixturePodData(podName, webhookTestNamespace, metricsTestModelName, "metrics")
 }
 
 var _ = Describe("ModelValidation Metrics", Ordered, func() {

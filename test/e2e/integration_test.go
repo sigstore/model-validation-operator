@@ -36,7 +36,7 @@ const integrationTestNamespace = "e2e-webhook-test-ns"
 
 // defaultIntegrationPodData creates a standard integration test pod configuration
 func defaultIntegrationPodData(podName, namespace, modelName string) utils.PodTemplateData {
-	return utils.DefaultPodData(podName, namespace, modelName, "integration")
+	return utils.FixturePodData(podName, namespace, modelName, "integration")
 }
 
 var _ = Describe("ModelValidation Integration Tests", Ordered, func() {
