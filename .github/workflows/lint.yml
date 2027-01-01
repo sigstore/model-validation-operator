@@ -29,3 +29,42 @@ jobs:
         with:
           version: v2.15.0
           args: --timeout=5m --issues-exit-code=0 --verbose
+
+  crd-compat:
+    name: Check CRD Compatibility
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Find latest stable release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Check CRDs for breaking changes
+        env:
+          CRD_COMPAT_BASE: ${{ github.event.pull_request.base.sha }}
+          CRD_RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          make crd-compat
+          release_commit=$(git rev-parse --verify "refs/tags/${CRD_RELEASE_TAG}^{commit}")
+          if git cat-file -e "$release_commit:config/crd/bases/ml.sigstore.dev_modelvalidations.yaml" 2>/dev/null; then
+            make crd-compat CRD_COMPAT_BASE="$release_commit"
+          else
+            printf 'Release %s predates the current CRDs. Checked the PR base.\n' "$CRD_RELEASE_TAG"
+          fi
